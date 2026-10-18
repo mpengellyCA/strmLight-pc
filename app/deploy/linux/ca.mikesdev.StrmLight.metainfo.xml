@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>ca.mikesdev.StrmLight</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>StrmLight</name>
+  <summary>Watch StrmQt streamed from its streaming host</summary>
+
+  <developer id="ca.mikesdev">
+    <name>Mike Pengelly</name>
+  </developer>
+
+  <description>
+    <p>
+      StrmLight streams StrmQt, a native Emby client, from the computer that runs its
+      streaming host. It finds StrmQt on the local network, pairs with one four-digit code,
+      and plays in step with every other screen watching the same StrmQt.
+    </p>
+    <p>
+      StrmLight is a fork of Moonlight Qt, made for StrmQt. It is not affiliated with or
+      endorsed by the Moonlight project.
+    </p>
+    <p>Features:</p>
+    <ul>
+      <li>Finds StrmQt by itself, and follows it to a new address or port</li>
+      <li>One code pairs both the stream and StrmQt's remote</li>
+      <li>Streams only from the Sunshine its StrmQt vouches for</li>
+      <li>Picture and sound settings come from StrmQt</li>
+      <li>Plays every sound and picture at the same moment as the other screens</li>
+      <li>Connects on launch and reconnects after a dropped stream</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">ca.mikesdev.StrmLight.desktop</launchable>
+
+  <provides>
+    <binary>strmlight</binary>
+  </provides>
+
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Network</category>
+  </categories>
+
+  <keywords>
+    <keyword>strmqt</keyword>
+    <keyword>streaming</keyword>
+    <keyword>sunshine</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/mpengellyCA/strmLight-pc</url>
+  <url type="bugtracker">https://github.com/mpengellyCA/strmLight-pc/issues</url>
+  <url type="vcs-browser">https://github.com/mpengellyCA/strmLight-pc</url>
+
+  <content_rating type="oars-1.1" />
+
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>gamepad</control>
+  </recommends>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#F0A02A</color>
+    <color type="primary" scheme_preference="dark">#7A5416</color>
+  </branding>
+
+  <releases>
+    <release version="0.9.4" date="2026-10-18">
+      <description>
+        <p>The first StrmLight for PC: StrmLight Android's StrmQt client, on the Linux desktop.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/strmqt">
+        <file>res/strmlight.svg</file>
+        <file>res/symbol.svg</file>
+        <file>res/fonts/Archivo.ttf</file>
+        <file>res/fonts/PublicSans.ttf</file>
+        <file>res/fonts/IBMPlexMono-Regular.ttf</file>
+        <file>res/fonts/IBMPlexMono-Medium.ttf</file>
+        <file>res/fonts/IBMPlexMono-SemiBold.ttf</file>
+        <file>qml/Brand.qml</file>
+    </qresource>
+</RCC>

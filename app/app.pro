@@ -2,13 +2,15 @@ QT += core quick network quickcontrols2 svg
 CONFIG += c++17
 
 unix:!macx {
-    TARGET = moonlight
+    # StrmQt fork: the binary is strmlight, so it installs beside Moonlight
+    TARGET = strmlight
 } else {
     # On macOS, this is the name displayed in the global menu bar
     TARGET = Moonlight
 }
 
 include(../globaldefs.pri)
+include(strmqt/strmqt.pri)
 
 # Precompile QML files to avoid writing qmlcache on portable versions.
 # Since this binds the app against the Qt runtime version, we will only
@@ -533,16 +535,21 @@ unix:!macx: {
 
     target.path = $$PREFIX/$$BINDIR/
 
-    desktop.files = deploy/linux/com.moonlight_stream.Moonlight.desktop
+    # StrmQt fork: StrmLight's own id, ca.mikesdev.StrmLight
+    desktop.files = deploy/linux/ca.mikesdev.StrmLight.desktop
     desktop.path = $$PREFIX/$$DATADIR/applications/
 
-    icons.files = res/moonlight.svg
+    icons.files = deploy/linux/ca.mikesdev.StrmLight.svg
     icons.path = $$PREFIX/$$DATADIR/icons/hicolor/scalable/apps/
 
-    appstream.files = deploy/linux/com.moonlight_stream.Moonlight.appdata.xml
+    appstream.files = deploy/linux/ca.mikesdev.StrmLight.metainfo.xml
     appstream.path = $$PREFIX/$$DATADIR/metainfo/
 
-    INSTALLS += target desktop icons appstream
+    licenses.files = ../NOTICE ../LICENSE strmqt/res/fonts/OFL-Archivo.txt \
+        strmqt/res/fonts/OFL-PublicSans.txt strmqt/res/fonts/OFL-IBMPlexMono.txt
+    licenses.path = $$PREFIX/$$DATADIR/licenses/strmlight/
+
+    INSTALLS += target desktop icons appstream licenses
 }
 win32 {
     RC_ICONS = moonlight.ico

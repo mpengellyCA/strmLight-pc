@@ -1,0 +1,52 @@
+StrmLight for PC
+================
+
+StrmLight for PC is a fork of Moonlight Qt
+(https://github.com/moonlight-stream/moonlight-qt), made to stream StrmQt, a
+native Emby client, from its streaming host (a Sunshine host StrmQt runs and
+vouches for) to a Linux desktop. It is not affiliated with or endorsed by
+the Moonlight project.
+
+Forked from upstream commit f018a71a (Moonlight Qt 6.2.0 and the fixes
+after it). moonlight-common-c comes from StrmLight's fork of it
+(https://github.com/mpengellyCA/moonlight-common-c, branch strmlight), which
+adds the audio and video timing StrmLight's synchronized playback needs.
+
+Moonlight Qt is Copyright its contributors and is licensed under the GNU
+General Public License, version 3 (see LICENSE). StrmLight for PC is
+distributed under the same licence, with its source public. All upstream
+copyright and licence notices are kept.
+
+It is the desktop sibling of StrmLight for Android
+(https://github.com/mpengellyCA/strmLight-android), a fork of Moonlight for
+Android, and carries the same changes.
+
+What the fork changes
+---------------------
+
+New code lives in app/strmqt/ and tests/. Edits to upstream files are kept
+small, and are marked "StrmQt fork" where they are code. docs/strmqt-fork.md
+lists them and describes the behaviour, the protocol and what has been
+tested.
+
+Brand assets and fonts
+----------------------
+
+StrmLight's screens use StrmQt's look. These files come from the StrmQt
+source (https://github.com/mpengellyCA/strmQt-linux):
+
+- app/strmqt/res/strmlight.svg and app/deploy/linux/ca.mikesdev.StrmLight.svg:
+  StrmQt's Aperture-Q application icon, unchanged, as StrmLight for Android
+  uses it.
+- app/strmqt/res/symbol.svg: StrmQt's aperture symbol (assets/brand).
+
+Fonts bundled unmodified in app/strmqt/res/fonts, each under the SIL Open
+Font License, Version 1.1, whose full text is beside it:
+
+- Archivo (Archivo.ttf), Copyright 2020 The Archivo Project Authors.
+  Licence: OFL-Archivo.txt.
+- Public Sans (PublicSans.ttf), Copyright 2015 The Public Sans Project
+  Authors. Licence: OFL-PublicSans.txt.
+- IBM Plex Mono (IBMPlexMono-Regular.ttf, IBMPlexMono-Medium.ttf,
+  IBMPlexMono-SemiBold.ttf), Copyright 2017 IBM Corp., Reserved Font Name
+  "Plex". Licence: OFL-IBMPlexMono.txt.

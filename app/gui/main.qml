@@ -27,9 +27,8 @@ ApplicationWindow {
         // Override the background color to Material 2 colors for Qt 6.5+
         // in order to improve contrast between GFE's placeholder box art
         // and the background of the app grid.
-        if (SystemProperties.usesMaterial3Theme) {
-            Material.background = "#303030"
-        }
+        // StrmQt fork: the ground is StrmQt's (set in Brand::applyMaterialTheme),
+        // so upstream's Material 2 background override is not applied.
 
         SdlGamepadKeyNavigation.enable()
     }
@@ -296,8 +295,8 @@ ApplicationWindow {
 
             NavigableToolButton {
                 id: discordButton
-                visible: SystemProperties.hasBrowser &&
-                         stackView.currentItem instanceof SettingsView
+                // StrmQt fork: StrmLight is not part of the Moonlight community
+                visible: false
 
                 iconSource: "qrc:/res/discord.svg"
 
@@ -316,7 +315,8 @@ ApplicationWindow {
 
             NavigableToolButton {
                 id: addPcButton
-                visible: stackView.currentItem instanceof PcView
+                // StrmQt fork: StrmLight streams StrmQt only, found by itself
+                visible: false
 
                 iconSource:  "qrc:/res/ic_add_to_queue_white_48px.svg"
 
@@ -327,6 +327,7 @@ ApplicationWindow {
 
                 Shortcut {
                     id: newPcShortcut
+                    enabled: false
                     sequence: StandardKey.New
                     onActivated: addPcButton.clicked()
                 }
@@ -363,15 +364,14 @@ ApplicationWindow {
 
                 function updateAvailable(version, url)
                 {
-                    ToolTip.text = qsTr("Update available for Moonlight: Version %1").arg(version)
+                    ToolTip.text = qsTr("Update available for StrmLight: Version %1").arg(version)
                     updateButton.browserUrl = url
                     updateButton.visible = true
                 }
 
-                Component.onCompleted: {
-                    AutoUpdateChecker.onUpdateAvailable.connect(updateAvailable)
-                    AutoUpdateChecker.start()
-                }
+                // StrmQt fork: Moonlight's update checker would offer Moonlight's
+                // releases, so it is never started. StrmLight updates come from
+                // the distribution package or the release page.
 
                 Keys.onDownPressed: {
                     stackView.currentItem.forceActiveFocus(Qt.TabFocus)
@@ -380,7 +380,8 @@ ApplicationWindow {
 
             NavigableToolButton {
                 id: helpButton
-                visible: SystemProperties.hasBrowser
+                // StrmQt fork: Moonlight's setup guide does not apply to StrmLight
+                visible: false
 
                 iconSource: "qrc:/res/question_mark.svg"
 
@@ -391,6 +392,7 @@ ApplicationWindow {
 
                 Shortcut {
                     id: helpShortcut
+                    enabled: false
                     sequence: StandardKey.HelpContents
                     onActivated: helpButton.clicked()
                 }
@@ -448,7 +450,7 @@ ApplicationWindow {
 
     ErrorMessageDialog {
         id: noHwDecoderDialog
-        text: qsTr("No functioning hardware accelerated video decoder was detected by Moonlight. " +
+        text: qsTr("No functioning hardware accelerated video decoder was detected by StrmLight. " +
                    "Your streaming performance may be severely degraded in this configuration.")
         helpText: qsTr("Click the Help button for more information on solving this problem.")
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Fixing-Hardware-Decoding-Problems"
@@ -465,7 +467,7 @@ ApplicationWindow {
     NavigableMessageDialog {
         id: wow64Dialog
         standardButtons: Dialog.Ok | Dialog.Cancel
-        text: qsTr("This version of Moonlight isn't optimized for your PC. Please download the '%1' version of Moonlight for the best streaming performance.").arg(SystemProperties.friendlyNativeArchName)
+        text: qsTr("This version of StrmLight isn't optimized for your PC. Please download the '%1' version of StrmLight for the best streaming performance.").arg(SystemProperties.friendlyNativeArchName)
         onAccepted: {
             Qt.openUrlExternally("https://github.com/moonlight-stream/moonlight-qt/releases");
         }
@@ -474,7 +476,7 @@ ApplicationWindow {
     ErrorMessageDialog {
         id: unmappedGamepadDialog
         property string unmappedGamepads : ""
-        text: qsTr("Moonlight detected gamepads without a mapping:") + "\n" + unmappedGamepads
+        text: qsTr("StrmLight detected gamepads without a mapping:") + "\n" + unmappedGamepads
         helpTextSeparator: "\n\n"
         helpText: qsTr("Click the Help button for information on how to map your gamepads.")
         helpUrl: "https://github.com/moonlight-stream/moonlight-docs/wiki/Gamepad-Mapping"

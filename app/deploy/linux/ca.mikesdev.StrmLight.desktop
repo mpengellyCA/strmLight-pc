@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=StrmLight
+GenericName=StrmQt Streaming Client
+Comment=Watch StrmQt streamed from its streaming host
+Icon=ca.mikesdev.StrmLight
+Exec=strmlight
+TryExec=strmlight
+Terminal=false
+Categories=AudioVideo;Video;Network;RemoteAccess;
+Keywords=StrmQt;Emby;stream;sunshine;remote;
+StartupNotify=true
+StartupWMClass=ca.mikesdev.StrmLight
+SingleMainWindow=true

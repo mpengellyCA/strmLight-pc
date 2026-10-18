@@ -152,19 +152,13 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
 {
     CommandLineParser parser;
     parser.setupCommonOptions();
+    // StrmQt fork: StrmLight streams StrmQt only, so Moonlight's host and
+    // app actions (list, quit, stream, pair) are not offered.
     parser.setApplicationDescription(
         "\n"
-        "Starts Moonlight normally if no arguments are given.\n"
-        "\n"
-        "Available actions:\n"
-        "  list            List the available apps on a host\n"
-        "  quit            Quit the currently running app\n"
-        "  stream          Start streaming an app\n"
-        "  pair            Pair a new host\n"
-        "\n"
-        "See 'moonlight <action> --help' for help of specific action."
+        "Streams StrmQt from its streaming host. Takes no actions: StrmLight\n"
+        "finds StrmQt on the network and pairs with one code shown on screen."
     );
-    parser.addPositionalArgument("action", "Action to execute", "<action>");
     parser.parse(args);
     auto posArgs = parser.positionalArguments();
 
@@ -175,28 +169,9 @@ GlobalCommandLineParser::ParseResult GlobalCommandLineParser::parse(const QStrin
         parser.handleUnknownOptions();
         return NormalStartRequested;
     }
-    else {
-        // If users supply arguments that accept values prior to the "quit"
-        // or "stream" positional arguments, we will not be able to correctly
-        // parse the value out of the input because this QCommandLineParser
-        // doesn't know about all of the options that "quit" and "stream"
-        // commands can accept. To work around this issue, we just look
-        // for "quit" or "stream" positional arguments anywhere.
-        for (int i = 0; i < posArgs.size(); i++) {
-            QString action = posArgs.at(i).toLower();
-            if (action == "quit") {
-                return QuitRequested;
-            } else if (action == "stream") {
-                return StreamRequested;
-            } else if (action == "pair") {
-                return PairRequested;
-            } else if (action == "list") {
-                return ListRequested;
-            }
-        }
 
-        parser.showError("Invalid action");
-    }
+    parser.showError("StrmLight streams StrmQt only: the list, quit, stream and pair actions "
+                     "are not available. Start it with no arguments.");
 }
 
 QuitCommandLineParser::QuitCommandLineParser()
