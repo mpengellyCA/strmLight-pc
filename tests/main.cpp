@@ -1,0 +1,19 @@
+// StrmQt fork: runs every test class; the exit code is the number that failed.
+#include <QCoreApplication>
+#include <QTest>
+
+int runDiscoveryTests(int argc, char** argv);
+int runLogicTests(int argc, char** argv);
+int runClientTests(int argc, char** argv);
+int runOneCodeTests(int argc, char** argv);
+
+int main(int argc, char** argv)
+{
+    QCoreApplication app(argc, argv);
+    int failed = 0;
+    failed += runDiscoveryTests(argc, argv) != 0;
+    failed += runLogicTests(argc, argv) != 0;
+    failed += runClientTests(argc, argv) != 0;
+    failed += runOneCodeTests(argc, argv) != 0;
+    return failed;
+}

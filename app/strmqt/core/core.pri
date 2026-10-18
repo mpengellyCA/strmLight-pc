@@ -1,0 +1,35 @@
+# StrmQt fork: the StrmQt protocol and decision logic. QtCore and QtNetwork
+# only, so tests/ builds and tests it without Moonlight's GUI or streaming.
+INCLUDEPATH += $$PWD
+
+SOURCES += \
+    $$PWD/certpin.cpp \
+    $$PWD/discovery.cpp \
+    $$PWD/firstrun.cpp \
+    $$PWD/hostmove.cpp \
+    $$PWD/hoststream.cpp \
+    $$PWD/json.cpp \
+    $$PWD/onecodepairing.cpp \
+    $$PWD/pinnedhttp.cpp \
+    $$PWD/prefs.cpp \
+    $$PWD/serialexecutor.cpp \
+    $$PWD/streampreset.cpp \
+    $$PWD/strmqtclient.cpp \
+    $$PWD/sunshinevouch.cpp
+
+HEADERS += \
+    $$PWD/backoff.h \
+    $$PWD/certpin.h \
+    $$PWD/discovery.h \
+    $$PWD/firstrun.h \
+    $$PWD/hostmove.h \
+    $$PWD/hoststream.h \
+    $$PWD/json.h \
+    $$PWD/onecodepairing.h \
+    $$PWD/pinnedhttp.h \
+    $$PWD/prefs.h \
+    $$PWD/serialexecutor.h \
+    $$PWD/streampairer.h \
+    $$PWD/streampreset.h \
+    $$PWD/strmqtclient.h \
+    $$PWD/sunshinevouch.h

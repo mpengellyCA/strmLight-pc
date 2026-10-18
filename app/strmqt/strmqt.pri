@@ -1,5 +1,7 @@
 # StrmQt fork: StrmLight's own code. The protocol and scheduling logic is
 # QtCore/QtNetwork only, so tests/ builds it without the GUI.
+include(core/core.pri)
+
 SOURCES += \
     $$PWD/brand.cpp
 

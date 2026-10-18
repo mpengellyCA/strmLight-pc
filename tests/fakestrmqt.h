@@ -1,0 +1,119 @@
+#pragma once
+
+#include "testcert.h"
+
+#include <QByteArray>
+#include <QMap>
+#include <QSet>
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+// StrmQt's Web Remote as the client sees it, after src/remote/WebRemoteServer.cpp
+// in the StrmQt source (and FakeStrmQt.java in StrmLight for Android): a
+// self-signed certificate; StrmLight pairing, where a StrmLight asks with the
+// code it shows and is told to wait (202) until someone types a code in,
+// then gets a token for the right code or 403 for a wrong one (a typed code
+// dies after five misses); 429 while locked out; tokens kept until removed;
+// POSTs that must be JSON. StrmQt vouches for its Sunshine: the answer to
+// the right code names the Sunshine certificate's fingerprint, and so does
+// GET /api/strmlight/host for a paired token, with the stream's picture and
+// sound. POST /api/strmlight/sync answers the shared delay.
+//
+// HTTP/1.1 with keep-alive and Content-Length framing only, like the real
+// server. Each connection is served on a thread of its own with blocking
+// sockets, so the tests need no event loop.
+class FakeStrmQt
+{
+public:
+    static constexpr int kMaxCodeMisses = 5;
+    static const QSet<QString>& knownActions();
+    static const QByteArray kStream;
+
+    using Tokens = std::shared_ptr<std::pair<std::mutex, QSet<QString>>>;
+
+    // `tokens` are the paired devices, kept across a restart by passing the
+    // old server's set.
+    explicit FakeStrmQt(const TestIdentity& identity, quint16 port = 0, Tokens tokens = Tokens());
+    ~FakeStrmQt();
+
+    quint16 port() const { return m_Port; }
+    Tokens tokens() const { return m_Tokens; }
+
+    // Someone types a StrmLight's code into StrmQt.
+    void typeCode(const QString& code);
+    QString typedCode();
+    // A token for a device paired some other time.
+    QString pairDevice();
+    void removeAllTokens();
+
+    // Closes the listener and every open connection, as StrmQt going away does.
+    void stop();
+
+    std::atomic<bool> requirePin{true};
+    // A StrmQt from before StrmLight pairing: GET /api/auth/pin has no "pairing".
+    std::atomic<bool> oldStrmQt{false};
+    std::atomic<bool> lockedOut{false};
+    std::atomic<int> actionDelayMs{0};
+    // A StrmQt from before vouching: GET /api/strmlight/host is 404, and the
+    // pairing answer has no fingerprint.
+    std::atomic<bool> noVouching{false};
+    std::atomic<bool> hostRefusesTokens{false};
+    // A StrmQt from before playing together: POST /api/strmlight/sync is 404.
+    std::atomic<bool> noSync{false};
+    std::atomic<int> syncDelayMs{120};
+
+    std::atomic<int> requests{0};
+    std::atomic<int> pairPosts{0};
+    std::atomic<int> actionPosts{0};
+    std::atomic<int> hostRequests{0};
+    std::atomic<int> syncPosts{0};
+
+    void setSunshineFingerprint(const QString& fingerprint);
+    void setStream(const QByteArray& stream);
+
+    QStringList actions();
+    QStringList pairNames();
+    QStringList pairBodies();
+    QStringList syncBodies();
+
+private:
+    struct Request
+    {
+        QByteArray method;
+        QByteArray path;
+        QMap<QByteArray, QByteArray> headers;
+        QByteArray body;
+    };
+
+    void acceptLoop(quint16 wantedPort);
+    void serve(qintptr descriptor);
+    QPair<int, QByteArray> route(const Request& request);
+    QPair<int, QByteArray> authPin(const Request& request);
+    QPair<int, QByteArray> host(const Request& request);
+    QPair<int, QByteArray> action(const Request& request);
+    QPair<int, QByteArray> sync(const Request& request);
+    bool authorized(const Request& request);
+    QByteArray vouch();
+
+    TestIdentity m_Identity;
+    Tokens m_Tokens;
+    std::atomic<bool> m_Stopped{false};
+    std::atomic<int> m_Connections{0};
+    quint16 m_Port = 0;
+    std::thread m_Accept;
+
+    std::mutex m_Mutex;
+    QString m_TypedCode;
+    int m_CodeMisses = 0;
+    QString m_SunshineFingerprint;
+    QByteArray m_Stream;
+    QStringList m_Actions;
+    QStringList m_PairNames;
+    QStringList m_PairBodies;
+    QStringList m_SyncBodies;
+};

@@ -1,0 +1,28 @@
+# StrmQt fork: unit tests for StrmLight's protocol and scheduling logic
+# (app/strmqt/core). No network beyond loopback; StrmQt is played by a
+# stand-in (fakestrmqt.cpp) after StrmQt's WebRemoteServer.
+TEMPLATE = app
+TARGET = strmlight-tests
+QT += core network testlib
+QT -= gui
+CONFIG += c++17 console testcase no_testcase_installs
+CONFIG -= app_bundle
+
+CONFIG += link_pkgconfig
+PKGCONFIG += openssl
+
+include(../app/strmqt/core/core.pri)
+
+SOURCES += \
+    main.cpp \
+    testcert.cpp \
+    fakestrmqt.cpp \
+    tst_discovery.cpp \
+    tst_logic.cpp \
+    tst_client.cpp \
+    tst_onecode.cpp
+
+HEADERS += \
+    testcert.h \
+    fakestrmqt.h \
+    testutil.h
