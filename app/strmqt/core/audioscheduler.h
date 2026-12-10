@@ -101,6 +101,8 @@ public:
 
     // For the overlay and the tests.
     int jumps() const { return m_Jumps.load(); }
+    // Turns the writer's thread has taken.
+    int writerTurns() const { return m_WriterTurns.load(); }
     int nudges() const { return m_Nudges.load(); }
     double smoothedErrorMs() const { return m_SmoothedErrorMsShown.load(); }
     bool playingAtD() const { return m_PlayingAtDShown.load(); }
@@ -181,6 +183,11 @@ private:
     // The last ten seconds' most, of which the median is reported.
     qint64 m_Leads[10] = {};
     int m_LeadCount = 0;
+    std::atomic<int> m_WriterTurns{0};
+    // The writer waits for a packet (set by pump, on its thread).
+    bool m_WakeOnPacket = false;
+    // Under m_QueueLock: when a full queue was last logged.
+    qint64 m_QueueFullSaidAt = 0;
     std::atomic<int> m_Jumps{0};
     qint64 m_LatePackets = 0;
     std::atomic<int> m_Nudges{0};

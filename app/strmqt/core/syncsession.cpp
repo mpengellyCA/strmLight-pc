@@ -151,6 +151,21 @@ std::shared_ptr<AudioScheduler> SyncSession::audioFor(int rate, int channels, in
     return m_Audio;
 }
 
+void SyncSession::soundNotTogether()
+{
+    std::shared_ptr<AudioScheduler> audio;
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        audio = std::move(m_Audio);
+        m_AudioRate = m_AudioChannels = m_AudioFrames = 0;
+    }
+    if (audio) {
+        // Stopped, its plan is cleared: the picture goes at once, as the sound.
+        audio->setSink(nullptr);
+        audio->stop();
+    }
+}
+
 void SyncSession::picture()
 {
     {

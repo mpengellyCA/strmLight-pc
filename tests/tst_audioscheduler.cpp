@@ -8,11 +8,13 @@
 #include "prefs.h"
 #include "syncsession.h"
 #include "videohold.h"
+#include "idrwait.h"
 #include "testutil.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
+#include <QThread>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -49,7 +51,7 @@ public:
     int write(const float* pcm, int frames) override
     {
         update();
-        if (!m_Started) {
+        if (!m_Started && *m_Clock >= m_StartsAt) {
             m_Started = true;
             m_StartedAt = *m_Clock;
             m_LastNow = *m_Clock;
@@ -84,6 +86,9 @@ public:
 
     // The output's own delay changes (another device in the chain).
     void setLatency(qint64 latency) { m_Latency = latency; }
+    // Takes nothing until local time t, as a stream that has not begun.
+    void startsAt(qint64 t) { m_StartsAt = t; }
+    qint64 written() const { return m_Written; }
     // No timestamp for this long after the first write, as a new stream.
     void silentFor(qint64 ns) { m_SilentForNs = ns; }
 
@@ -99,6 +104,12 @@ public:
 private:
     void update()
     {
+        if (!m_Started && m_Written > 0 && *m_Clock >= m_StartsAt) {
+            // It begins by itself, as PipeWire's first cycle.
+            m_Started = true;
+            m_StartedAt = *m_Clock;
+            m_LastNow = *m_Clock;
+        }
         if (!m_Started) {
             return;
         }
@@ -125,6 +136,7 @@ private:
     const qint64* m_Clock;
     qint64 m_Latency;
     qint64 m_SilentForNs = 0;
+    qint64 m_StartsAt = 0;
     bool m_Started = false;
     qint64 m_StartedAt = 0;
     qint64 m_LastNow = 0;
@@ -441,6 +453,102 @@ private slots:
         // Nothing after stop() puts one back.
         QCOMPARE(m_Scheduler->pump(), -1);
         QVERIFY(!m_Together->plan());
+    }
+
+    // --- Found in review ---
+
+    void aSinkNotYetPlayingIsFilledOnlyAhead()
+    {
+        answer(answerFor(300, 300, 0));
+        m_Sink->startsAt(m_Now + 500 * MS);
+        runUntil(m_Now + 400 * MS);
+        // Silence until the stream begins, but no more than the writer keeps ahead.
+        QVERIFY2(m_Sink->written() <= RATE / 10, qPrintable(QString::number(m_Sink->written())));
+        runUntil(8 * S);
+        auto [worst, count] = worstOff(*m_Sink, 6 * S, 300);
+        QVERIFY(count > 1000);
+        QVERIFY2(worst < 2 * MS, qPrintable(QString::number(worst)));
+    }
+
+    void asSoonAsItCanAStalledSinkDropsSoundRatherThanFallBehind()
+    {
+        // The first packet arrives at about 1 s; the output takes nothing until 2 s.
+        m_Sink->startsAt(2 * S);
+        runUntil(1900 * MS);
+        QVERIFY2(m_Sink->written() <= RATE / 10, qPrintable(QString::number(m_Sink->written())));
+        runUntil(4 * S);
+        // Once it plays, what is heard is recent: well under the second it stalled.
+        auto [worst, count] = worstOff(*m_Sink, 3500 * MS, 0);
+        QVERIFY(count > 1000);
+        QVERIFY2(worst < 150 * MS, qPrintable(QString::number(worst)));
+    }
+
+    void theWriterSleepsWhileAheadAtD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        // Packets waiting, as at D there always are, and nothing due for a while.
+        std::vector<float> pcm(PACKET * CH, 0.0f);
+        for (int i = 0; i < 10; i++) {
+            m_Scheduler->arrived(pcm.data(), PACKET, m_NextTs, m_Now);
+            m_NextTs += 5;
+        }
+        m_Scheduler->start();
+        QThread::msleep(200);
+        m_Scheduler->stop();
+        QVERIFY2(m_Scheduler->writerTurns() < 150, qPrintable(QString::number(m_Scheduler->writerTurns())));
+    }
+
+    void aRebuiltSinkReportsNoOldError()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        // The output's delay grows by 6 ms: an error under a jump, nudged out slowly.
+        m_Sink->setLatency(26 * MS);
+        runUntil(8500 * MS);
+        QVERIFY(std::abs(m_Scheduler->smoothedErrorMs()) > 1.0);
+        auto rebuilt = std::make_unique<FakeSink>(&m_Now, 20 * MS);
+        m_Scheduler->setSink(rebuilt.get());
+        m_Sink.swap(rebuilt);
+        runUntil(m_Now + MS);
+        QCOMPARE(m_Scheduler->smoothedErrorMs(), 0.0);
+        // The first report after it carries none of the old sink's error.
+        QJsonObject report = QJsonDocument::fromJson(m_Together->reportJson()).object();
+        QVERIFY2(std::abs(report.value("errorMs").toDouble()) < 0.5, m_Together->reportJson().constData());
+        m_Scheduler->setSink(m_Sink.get());
+        m_Scheduler->setSink(nullptr);
+    }
+
+    void aSessionWhoseSoundIsNotTogetherHoldsNoPicture()
+    {
+        auto together = std::shared_ptr<PlayTogether>(std::move(m_Together));
+        m_Scheduler.reset();
+        SyncSession session(together, []() { return std::optional<ClockEstimate::Result>(); }, []() { return qint64(0); });
+        std::shared_ptr<AudioScheduler> audio = session.audioFor(RATE, CH, PACKET);
+        session.soundNotTogether();
+        QVERIFY(!together->plan());
+        // A new writer if it comes back.
+        QVERIFY(session.audioFor(RATE, CH, PACKET) != audio);
+    }
+
+    void afterANeedIdrOnlyAnIdrIsAdmitted()
+    {
+        IdrWait wait;
+        QVERIFY(wait.admit(false));
+        QVERIFY(wait.needIdr());  // asked for once
+        QVERIFY(!wait.needIdr()); // not again while waiting
+        QVERIFY(!wait.admit(false));
+        QVERIFY(!wait.admit(false));
+        QVERIFY(wait.admit(true));
+        QVERIFY(wait.admit(false));
+        QVERIFY(wait.needIdr());
+    }
+
+    void aStreamThatStopsCyclingHasStalled()
+    {
+        QVERIFY(!PresentedTime::stalled(0, 10 * S));             // never cycled
+        QVERIFY(!PresentedTime::stalled(S, S + 400 * MS));
+        QVERIFY(PresentedTime::stalled(S, S + 600 * MS));
     }
 
     // --- SyncSession ---

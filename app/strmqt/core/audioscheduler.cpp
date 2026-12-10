@@ -76,7 +76,11 @@ void AudioScheduler::arrived(const float* pcm, int frames, qint64 tsMs, qint64 a
     {
         std::lock_guard<std::mutex> lock(m_QueueLock);
         if (int(m_Queue.size()) >= kQueue) {
-            qInfo() << "StrmQt audio: queue full, a packet dropped";
+            // Said once a second at most: an output that stalls drops 200 a second.
+            if (arrivedNs == 0 || arrivedNs - m_QueueFullSaidAt >= 1'000'000'000LL) {
+                m_QueueFullSaidAt = arrivedNs;
+                qInfo() << "StrmQt audio: queue full, packets dropped";
+            }
             return;
         }
         m_Queue.push_back(std::move(packet));
@@ -116,6 +120,9 @@ void AudioScheduler::onNewSink(qint64 now)
     m_LeadCount = 0;
     m_LeadMostNs = 0;
     m_LeadSince = 0;
+    // The old sink's error is not this one's: its first report says none.
+    m_SmoothedErrorNs = 0;
+    m_SmoothedErrorMsShown = 0;
     m_Stretching = false;
     m_Stretch.reset();
     m_RouteAsked = false;
@@ -126,6 +133,7 @@ void AudioScheduler::onNewSink(qint64 now)
 int AudioScheduler::pump()
 {
     QMutexLocker sinkLock(&m_SinkLock);
+    m_WakeOnPacket = false;
     if (m_Stopped) {
         return -1;
     }
@@ -152,10 +160,11 @@ int AudioScheduler::pump()
     // At D while D > 0, and while a move to 0 brings a player playing at D
     // down to its floor.
     bool wantScheduled = move.toMs() > 0 || (move.fromMs() > 0 && m_PlayingAtD && !m_ReachedAsSoon);
-    // A stream starts only once its buffer is full, which may be more than
-    // aheadMs: until it plays, it is filled.
+    // Never more than aheadMs ahead of what the output has taken, before it
+    // begins too (PipeWire takes from the first cycle; a full second of
+    // silence written before it would be a second late).
     qint64 head = m_Sink->playbackHead();
-    if (wantScheduled && head > 0 && m_Written - head >= m_AheadFrames) {
+    if (wantScheduled && m_Written - head >= m_AheadFrames) {
         return 2;
     }
     if (!m_Packet) {
@@ -203,6 +212,13 @@ int AudioScheduler::pump()
     if (!scheduled) {
         m_Resync = false;
         endStretch();
+        if (m_Packet && m_Written - head > m_AheadFrames + 2LL * m_SamplesPerFrame) {
+            // The output has stalled: as upstream, sound is let go rather
+            // than heard ever later.
+            m_Packet.reset();
+            dropStale(now);
+            return 0;
+        }
         if (m_Packet) {
             measureAsSoon(*m_Packet, m_Frame, playAt, clock, base);
             write(m_Packet->pcm.data() + m_Frame * m_Channels, m_Packet->frames() - m_Frame);
@@ -214,6 +230,8 @@ int AudioScheduler::pump()
             writeSilence(m_SamplesPerFrame);
             return 0;
         }
+        // Nothing to play: the next packet is played the moment it comes.
+        m_WakeOnPacket = true;
         return 2;
     }
     if (!m_Packet) {
@@ -519,15 +537,20 @@ void AudioScheduler::start()
 void AudioScheduler::run()
 {
     while (!m_Stopped) {
+        m_WriterTurns++;
         int waitMs = pump();
         if (waitMs < 0) {
             return;
         }
         if (waitMs > 0) {
-            // Woken early by a packet: as soon as it can, it is played at once.
+            // Woken early by a packet only when it waits for one (as soon as
+            // it can, with nothing to play); ahead at D, packets are always
+            // waiting, and it sleeps (as Android's Thread.sleep(2)).
+            bool wakeOnPacket = m_WakeOnPacket;
             std::unique_lock<std::mutex> lock(m_QueueLock);
-            m_QueueWake.wait_for(lock, std::chrono::milliseconds(waitMs),
-                                 [this]() { return m_Stopped.load() || !m_Queue.empty(); });
+            m_QueueWake.wait_for(lock, std::chrono::milliseconds(waitMs), [this, wakeOnPacket]() {
+                return m_Stopped.load() || (wakeOnPacket && !m_Queue.empty());
+            });
         }
     }
 }

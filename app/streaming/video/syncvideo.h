@@ -12,6 +12,8 @@
 #include <thread>
 #include <vector>
 
+#include "idrwait.h"
+
 namespace StrmQt {
 class SyncSession;
 class VideoHold;
@@ -65,5 +67,8 @@ private:
     std::condition_variable m_Wake;
     std::deque<std::unique_ptr<Held>> m_Queue;
     std::unique_ptr<Held> m_Out;
+    // After a frame could not be decoded, or some were dropped: frames are
+    // let go until the next IDR frame.
+    StrmQt::IdrWait m_IdrWait;
     bool m_Stopped = false;
 };

@@ -145,8 +145,12 @@ unix:if(!macx|disable-prebuilts) {
         # StrmQt fork: PipeWire, to play together with the TVs.
         !disable-pipewire {
             packagesExist(libpipewire-0.3) {
-                CONFIG += pipewire
-                PKGCONFIG += libpipewire-0.3
+                # pw_buffer.requested and pw_time.buffered: 0.3.50.
+                PIPEWIRE_VERSION = $$system($$pkgConfigExecutable() --modversion libpipewire-0.3)
+                versionAtLeast(PIPEWIRE_VERSION, 0.3.50) {
+                    CONFIG += pipewire
+                    PKGCONFIG += libpipewire-0.3
+                }
             }
         }
 

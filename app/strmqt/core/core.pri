@@ -8,6 +8,7 @@ SOURCES += \
     $$PWD/discovery.cpp \
     $$PWD/firstrun.cpp \
     $$PWD/hostclock.cpp \
+    $$PWD/idrwait.cpp \
     $$PWD/hostmove.cpp \
     $$PWD/hoststream.cpp \
     $$PWD/json.cpp \
@@ -30,6 +31,7 @@ HEADERS += \
     $$PWD/discovery.h \
     $$PWD/firstrun.h \
     $$PWD/hostclock.h \
+    $$PWD/idrwait.h \
     $$PWD/hostmove.h \
     $$PWD/hoststream.h \
     $$PWD/json.h \

@@ -33,6 +33,13 @@ inline qint64 pipeWireAheadNs(int64_t delay, int32_t rateNum, uint32_t rateDenom
     return graph + stream;
 }
 
+// A stream that cycled (lastCycleNs, 0 for never) and has not for more than
+// limitNs has stalled: its output is gone.
+inline bool stalled(qint64 lastCycleNs, qint64 nowNs, qint64 limitNs = 500'000'000LL)
+{
+    return lastCycleNs != 0 && nowNs - lastCycleNs > limitNs;
+}
+
 }
 
 }

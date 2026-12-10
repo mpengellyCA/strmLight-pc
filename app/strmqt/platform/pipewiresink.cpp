@@ -59,6 +59,7 @@ PipeWireSink::PipeWireSink(int rate, int channels, int quantumFrames)
 
 PipeWireSink::~PipeWireSink()
 {
+    m_Destroying = true;
     if (m_Loop) {
         pw_thread_loop_stop(m_Loop);
     }
@@ -89,7 +90,7 @@ void PipeWireSink::onStateChangedThunk(void* data, int, int state, const char* e
         self->m_Failed = true;
         break;
     case PW_STREAM_STATE_UNCONNECTED:
-        if (self->m_Connected) {
+        if (self->m_Connected && !self->m_Destroying) {
             qWarning() << "StrmQt audio: the PipeWire stream was disconnected";
             self->m_Failed = true;
         }
@@ -155,8 +156,14 @@ bool PipeWireSink::open()
     return true;
 }
 
+bool PipeWireSink::failed() const
+{
+    return m_Failed.load() || PresentedTime::stalled(m_LastCycleMono.load(), monotonicNs());
+}
+
 void PipeWireSink::process()
 {
+    m_LastCycleMono.store(monotonicNs());
     pw_buffer* b = pw_stream_dequeue_buffer(m_Stream);
     if (!b) {
         return;

@@ -128,16 +128,19 @@ void SyncVideoQueue::pull()
         held->rtpNs = m_Hold->arrived(du->rtpTimestamp, du->frameNumber, receivedNs(du->receiveTimeUs));
         LiCompleteVideoFrame(handle, DR_OK);
 
-        bool full;
+        bool askIdr = false;
         {
             std::lock_guard<std::mutex> lock(m_Lock);
-            full = int(m_Queue.size()) >= StrmQt::VideoHold::kQueue;
-            if (!full) {
+            if (int(m_Queue.size()) >= StrmQt::VideoHold::kQueue) {
+                // More than any D waits: start afresh from the next IDR frame.
+                m_Queue.clear();
+                askIdr = m_IdrWait.needIdr();
+            }
+            if (m_IdrWait.admit(held->du.frameType == FRAME_TYPE_IDR)) {
                 m_Queue.push_back(std::move(held));
             }
         }
-        if (full) {
-            // More than any D waits: start afresh from the next IDR frame.
+        if (askIdr) {
             LiRequestIdrFrame();
         }
         m_Wake.notify_all();
@@ -190,11 +193,18 @@ bool SyncVideoQueue::poll(PDECODE_UNIT* du)
 
 void SyncVideoQueue::complete(int drStatus)
 {
+    bool askIdr = false;
     {
         std::lock_guard<std::mutex> lock(m_Lock);
         m_Out.reset();
+        if (drStatus == DR_NEED_IDR) {
+            // What is held refers to what could not be decoded: let go, and
+            // the IDR frame asked for once (as common-c's own queue does).
+            m_Queue.clear();
+            askIdr = m_IdrWait.needIdr();
+        }
     }
-    if (drStatus == DR_NEED_IDR) {
+    if (askIdr) {
         LiRequestIdrFrame();
     }
 }

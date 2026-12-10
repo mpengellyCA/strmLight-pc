@@ -56,6 +56,8 @@ IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATI
             return synced;
         }
         delete synced;
+        // The picture is not held to a D the sound does not play at.
+        sync->soundNotTogether();
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "StrmQt audio: not played together; using SDL");
     }
 #endif

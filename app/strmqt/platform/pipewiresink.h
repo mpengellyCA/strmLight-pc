@@ -30,7 +30,8 @@ public:
     // Connects to PipeWire; false when it is not there or refuses.
     bool open();
     // The stream failed or was disconnected: the renderer is made again.
-    bool failed() const { return m_Failed.load(); }
+    // Also when the graph has stopped taking from it (no output left).
+    bool failed() const;
 
     int rate() const override { return m_Rate; }
     int channels() const override { return m_Channels; }
@@ -65,6 +66,9 @@ private:
     std::atomic<bool> m_Muted{false};
     std::atomic<bool> m_Failed{false};
     std::atomic<bool> m_Connected{false};
+    std::atomic<bool> m_Destroying{false};
+    // When PipeWire last took from it (CLOCK_MONOTONIC; 0 for never).
+    std::atomic<int64_t> m_LastCycleMono{0};
 
     // The last reading, written by PipeWire's thread under a sequence count
     // (odd while it is being written): ring frame m_StampFrame is heard at

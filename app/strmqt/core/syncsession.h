@@ -58,6 +58,10 @@ public:
     // rebuilt mid-stream plays on at D.
     std::shared_ptr<AudioScheduler> audioFor(int rate, int channels, int samplesPerFrame);
 
+    // The sound plays through another output (SDL), not together: its writer
+    // is let go and its plan cleared, so the picture is not held either.
+    void soundNotTogether();
+
     // When each frame of the picture is shown: the same D as the sound.
     std::shared_ptr<VideoHold> video() const { return m_Video; }
     // Called first thing in stop(), on that thread: for what the stream's
