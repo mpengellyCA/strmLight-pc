@@ -1,4 +1,6 @@
 #include "delaymove.h"
+#include "glideplan.h"
+#include "planfloor.h"
 #include "synctunables.h"
 #include "timepacket.h"
 
@@ -8,9 +10,31 @@
 #include <QJsonObject>
 #include <QTest>
 
+#include <cmath>
 #include <limits>
 
 using namespace StrmQt;
+
+namespace {
+
+constexpr qint64 MS = 1'000'000LL;
+constexpr qint64 S = 1'000'000'000LL;
+constexpr qint64 T = 50'000'000'000LL;
+const double RISE = 1 / 0.97 - 1;
+const double FALL = 1 - 1 / 1.03;
+const std::optional<DelayMove> none;
+
+qint64 jround(double x)
+{
+    return qint64(std::floor(x + 0.5));
+}
+
+}
+
+// JUnit's assertEquals(message, expected, actual, delta).
+#define NEAR(where, expected, actual, delta) \
+    QVERIFY2(std::abs(double(expected) - double(actual)) <= (delta), \
+             qPrintable(QString("%1: expected %2, got %3").arg(where).arg(double(expected), 0, 'g', 17).arg(double(actual), 0, 'g', 17)))
 
 // Play together's clock and delay logic (app/strmqt/sync), ported with the
 // Android client's tests under the same names.
@@ -309,6 +333,278 @@ private slots:
         QCOMPARE(SyncTunables::kMaxGlideRatePct, 3.0);
         QCOMPARE(SyncTunables::kMaxDelayMs, 1500);
         QCOMPARE(SyncTunables::kMaxReportWindowS, 120);
+    }
+    // --- GlidePlan ---
+
+    void followsTheMove()
+    {
+        DelayMove moves[] = {DelayMove(150, 320, T, 3.0), DelayMove(320, 150, T, 3.0), DelayMove(200, 260, T, 2.0),
+                             DelayMove::hold(300)};
+        qint64 at[] = {0, T - 1, T, T + 1 * S, T + 2'500'000'000LL, T + 6 * S, T + 60 * S};
+        int checked = 0;
+        for (const DelayMove& move : moves) {
+            for (qint64 ns : at) {
+                QString where = QString("%1->%2 @%3").arg(move.fromMs()).arg(move.toMs()).arg(ns);
+                qint64 line = jround(move.delayAtMs(ns) * MS);
+                // No floor yet, or a floor below the whole line: exactly the move.
+                for (qint64 floor : {qint64(-1), 100 * MS}) {
+                    QCOMPARE(GlidePlan::delayNsFor(none, move, ns, floor), line);
+                    QCOMPARE(GlidePlan::speedFor(none, move, ns, floor), move.speedAt(ns));
+                    QVERIFY2(!GlidePlan::atFloor(none, move, ns, floor), qPrintable(where));
+                }
+                QCOMPARE(GlidePlan::lineNs(none, move, ns), line);
+                QCOMPARE(GlidePlan::speedFor(move, ns), move.speedAt(ns));
+                checked++;
+            }
+        }
+        QCOMPARE(checked, 28);
+        // A few points by hand: 150 -> 320 at 3 % rises 1/0.97 - 1 ms a ms.
+        const DelayMove& up = moves[0];
+        QCOMPARE(GlidePlan::delayNsFor(none, up, T, -1), 150 * MS);
+        NEAR("up", 150 * MS + jround(1000 * MS * RISE), GlidePlan::delayNsFor(none, up, T + 1000 * MS, -1), 1);
+        QCOMPARE(GlidePlan::delayNsFor(none, up, up.endHostNs(), -1), 320 * MS);
+        NEAR("up", 0.97, GlidePlan::speedFor(up, T + 1000 * MS), 1e-12);
+        NEAR("down", 1.03, GlidePlan::speedFor(moves[1], T + 1000 * MS), 1e-12);
+    }
+
+    void aTvSitsAtItsFloorUntilTheLineRisesPastIt()
+    {
+        DelayMove move(0, 320, T, 3.0);
+        qint64 floor = 190 * MS;
+        // At its own delay, at 1x, while the line is below it.
+        qint64 crosses = T + jround(190 * MS / RISE);
+        for (qint64 ns : {T - 1 * S, T, T + 1000 * MS, crosses - 1000 * MS}) {
+            QCOMPARE(GlidePlan::delayNsFor(none, move, ns, floor), floor);
+            QCOMPARE(GlidePlan::speedFor(none, move, ns, floor), 1.0);
+            QVERIFY(GlidePlan::atFloor(none, move, ns, floor));
+        }
+        // Then on the line, at its speed, continuously.
+        NEAR("crosses", floor, GlidePlan::delayNsFor(none, move, crosses, floor), 1);
+        qint64 after = crosses + 1000 * MS;
+        QCOMPARE(GlidePlan::delayNsFor(none, move, after, floor), jround(move.delayAtMs(after) * MS));
+        NEAR("after", 0.97, GlidePlan::speedFor(none, move, after, floor), 1e-12);
+        QVERIFY(!GlidePlan::atFloor(none, move, after, floor));
+        // Ending at 320 with every other player, at the move's end.
+        QCOMPARE(GlidePlan::delayNsFor(none, move, move.endHostNs(), floor), 320 * MS);
+        NEAR("end", 0.97, GlidePlan::speedFor(none, move, move.endHostNs() - 1, floor), 1e-12);
+        QCOMPARE(GlidePlan::speedFor(none, move, move.endHostNs(), floor), 1.0);
+        // A player that cannot make D sits at its floor: heard late, at 1x.
+        QCOMPARE(GlidePlan::delayNsFor(none, move, move.endHostNs() + 1, 400 * MS), 400 * MS);
+        QCOMPARE(GlidePlan::speedFor(none, move, move.endHostNs() + 1, 400 * MS), 1.0);
+    }
+
+    void aMoveToZeroFollowsTheLineDownToItsFloor()
+    {
+        DelayMove move(320, 0, T, 3.0);
+        qint64 floor = 190 * MS;
+        QCOMPARE(GlidePlan::delayNsFor(none, move, T, floor), 320 * MS);
+        qint64 during = T + 1000 * MS;
+        QCOMPARE(GlidePlan::delayNsFor(none, move, during, floor), jround(move.delayAtMs(during) * MS));
+        NEAR("during", 1.03, GlidePlan::speedFor(none, move, during, floor), 1e-12);
+        qint64 reaches = T + jround(130 * MS / FALL);
+        NEAR("reaches", floor, GlidePlan::delayNsFor(none, move, reaches, floor), 1);
+        // Then at its floor (as soon as it can), at 1x, though the line goes on down.
+        qint64 later = reaches + 1000 * MS;
+        QVERIFY(move.gliding(later));
+        QCOMPARE(GlidePlan::delayNsFor(none, move, later, floor), floor);
+        QCOMPARE(GlidePlan::speedFor(none, move, later, floor), 1.0);
+        QVERIFY(GlidePlan::atFloor(none, move, later, floor));
+        QVERIFY(GlidePlan::atFloor(none, move, move.endHostNs() + 1, floor));
+        QCOMPARE(GlidePlan::delayNsFor(none, DelayMove::hold(0), T, 0), 0LL);
+    }
+
+    void speedIsOneWhenHolding()
+    {
+        DelayMove hold = DelayMove::hold(300);
+        DelayMove up(150, 320, T, 3.0);
+        for (qint64 ns : {qint64(0), T - 1, T, T + 1 * S, T + 60 * S}) {
+            QCOMPARE(GlidePlan::speedFor(hold, ns), 1.0);
+            QCOMPARE(GlidePlan::speedFor(none, hold, ns, 190 * MS), 1.0);
+            QCOMPARE(GlidePlan::speedFor(none, hold, ns, 400 * MS), 1.0);
+        }
+        QCOMPARE(GlidePlan::speedFor(up, T - 1), 1.0);
+        QCOMPARE(GlidePlan::speedFor(up, up.endHostNs()), 1.0);
+        QCOMPARE(GlidePlan::speedFor(up, up.endHostNs() + 1 * S), 1.0);
+    }
+
+    void dIsTheMoveInForceOfTwo()
+    {
+        // A glide out of unsynced, and a move announced while it was still under way.
+        DelayMove prev(0, 320, T, 3.0);
+        qint64 t2 = prev.endHostNs() + 1000 * MS;
+        DelayMove move(320, 400, t2, 3.0);
+        QVERIFY(prev.gliding(t2 - 2000 * MS));
+
+        // Captured before the move: prev, gliding.
+        qint64 during = T + 5000 * MS;
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, during, -1), jround(prev.delayAtMs(during) * MS));
+        NEAR("during", 0.97, GlidePlan::speedFor(prev, move, during, -1), 1e-12);
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, t2 - 1, -1), 320 * MS);
+        QCOMPARE(GlidePlan::speedFor(prev, move, t2 - 1, -1), 1.0);
+        // From the move on: the move, and continuous across the boundary.
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, t2, -1), 320 * MS);
+        NEAR("t2", 0.97, GlidePlan::speedFor(prev, move, t2, -1), 1e-12);
+        qint64 later = t2 + 1000 * MS;
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, later, -1), jround(move.delayAtMs(later) * MS));
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, move.endHostNs() + 1, -1), 400 * MS);
+
+        // With a floor of 190 ms: at the floor early in prev, then the same line.
+        qint64 floor = 190 * MS;
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, T, floor), floor);
+        QCOMPARE(GlidePlan::speedFor(prev, move, T, floor), 1.0);
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, prev.endHostNs() - 1000 * MS, floor),
+                 jround(prev.delayAtMs(prev.endHostNs() - 1000 * MS) * MS));
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, t2 - 1, floor), 320 * MS);
+        QCOMPARE(GlidePlan::delayNsFor(prev, move, t2, floor), 320 * MS);
+
+        // No prev: the move alone, before its time too.
+        QCOMPARE(GlidePlan::delayNsFor(none, move, T, -1), 320 * MS);
+
+        // The plan a writer publishes for the picture says the same.
+        GlidePlan plan(prev, move, floor, true);
+        QCOMPARE(plan.delayNs(T), floor);
+        QVERIFY(plan.atFloor(T));
+        QCOMPARE(plan.delayNs(later), GlidePlan::delayNsFor(prev, move, later, floor));
+        NEAR("plan", 0.97, plan.speed(t2), 1e-12);
+        QVERIFY(plan.scheduled);
+    }
+
+    void aJoinerIsATvTheLineIsWellBehind()
+    {
+        qint64 floor = 190 * MS;
+        qint64 jump = 20 * MS;
+        DelayMove up(0, 320, T, 3.0);
+        // Others already at 320: joins.
+        QVERIFY(GlidePlan::isJoiner(none, DelayMove::hold(320), T, floor, jump));
+        // Announced but not started: nobody is behind yet.
+        QVERIFY(!GlidePlan::isJoiner(none, up, T - 1000 * MS, floor, jump));
+        // Mid-glide, the line at 100 ms, below this player's floor: it waits there for the line.
+        qint64 at100 = T + jround(100 * MS / RISE);
+        NEAR("at100", 100 * MS, GlidePlan::lineNs(none, up, at100), 1);
+        QVERIFY(!GlidePlan::isJoiner(none, up, at100, floor, jump));
+        // Within nudging of its floor: not.
+        QVERIFY(!GlidePlan::isJoiner(none, up, T + jround(205 * MS / RISE), floor, jump));
+        // Mid-glide, the line at 250 ms: joins.
+        QVERIFY(GlidePlan::isJoiner(none, up, T + jround(250 * MS / RISE), floor, jump));
+        // Mid-glide of a move between two delays: joins.
+        DelayMove between(320, 400, T, 3.0);
+        QVERIFY(between.gliding(T + 1000 * MS));
+        QVERIFY(GlidePlan::isJoiner(none, between, T + 1000 * MS, floor, jump));
+        // Alone: never.
+        QVERIFY(!GlidePlan::isJoiner(none, DelayMove::hold(0), T, floor, jump));
+    }
+
+    void aTvWhoseFloorIsAboveALineAlreadyAtDJoins()
+    {
+        qint64 floor = 550 * MS;
+        qint64 jump = 20 * MS;
+        // Others already at 320, this player (Bluetooth) cannot make it: a joiner, muted.
+        QVERIFY(GlidePlan::isJoiner(none, DelayMove::hold(320), T, floor, jump));
+        // Within nudging of the line: not.
+        QVERIFY(!GlidePlan::isJoiner(none, DelayMove::hold(320), T, 335 * MS, jump));
+        // A finished 0 -> 320 glide is a group at D.
+        DelayMove up(0, 320, T, 3.0);
+        QVERIFY(GlidePlan::isJoiner(none, up, up.endHostNs(), floor, jump));
+        // Mid 0 -> 320 glide, the line below its floor: start of play, the accepted echo.
+        qint64 at100 = T + jround(100 * MS / RISE);
+        QVERIFY(!GlidePlan::isJoiner(none, up, at100, floor, jump));
+        // Mid-glide between two delays: the group was at D already.
+        DelayMove between(320, 400, T, 3.0);
+        QVERIFY(GlidePlan::isJoiner(none, between, T + 1000 * MS, floor, jump));
+        // Under prev: a finished rise before the next move.
+        DelayMove next(320, 500, up.endHostNs() + 10'000 * MS, 3.0);
+        QVERIFY(GlidePlan::isJoiner(up, next, up.endHostNs() + 1000 * MS, floor, jump));
+        // Alone: never.
+        QVERIFY(!GlidePlan::isJoiner(none, DelayMove::hold(0), T, floor, jump));
+    }
+
+    void theLineReachesAFloorWithinJumpMs()
+    {
+        qint64 jump = 20 * MS;
+        QVERIFY(!GlidePlan::lineAtFloor(none, DelayMove::hold(320), T, 550 * MS, jump));
+        QVERIFY(GlidePlan::lineAtFloor(none, DelayMove::hold(530), T, 550 * MS, jump));
+        QVERIFY(GlidePlan::lineAtFloor(none, DelayMove::hold(600), T, 550 * MS, jump));
+        DelayMove up(320, 570, T, 3.0);
+        QVERIFY(!GlidePlan::lineAtFloor(none, up, T + jround(100 * MS / RISE), 550 * MS, jump));
+        QVERIFY(GlidePlan::lineAtFloor(none, up, T + jround(215 * MS / RISE), 550 * MS, jump));
+    }
+
+    // --- PlanFloor ---
+
+    void asSoonAsItCanTheFloorIsTheMeasurementTakenOnTheWayToD()
+    {
+        PlanFloor floor;
+        QCOMPARE(floor.asSoon(true, -1), -1LL);
+        QCOMPARE(floor.asSoon(true, 550 * MS), 550 * MS);
+        // Playing alone, once is enough.
+        QCOMPARE(floor.asSoon(false, 600 * MS), 550 * MS);
+        QCOMPARE(floor.asSoon(true, 580 * MS), 580 * MS);
+    }
+
+    void atDTheScheduledEstimateIsTakenOnceASecond()
+    {
+        qint64 estimate = 0;
+        int asked = 0;
+        auto scheduled = [&](qint64) { asked++; return estimate; };
+        const qint64 T0 = 100 * S;
+        PlanFloor floor;
+        floor.asSoon(true, 550 * MS);
+        estimate = 300 * MS;
+        // Its first packet at D decides on the as-soon floor; the estimate follows a second later.
+        QCOMPARE(floor.atD(T0, scheduled, false), 550 * MS);
+        QCOMPARE(floor.atD(T0 + 999 * MS, scheduled, false), 550 * MS);
+        QCOMPARE(asked, 0);
+        QCOMPARE(floor.atD(T0 + S, scheduled, false), 300 * MS);
+        estimate = 310 * MS;
+        QCOMPARE(floor.atD(T0 + 1500 * MS, scheduled, false), 300 * MS);
+        QCOMPARE(floor.atD(T0 + 2 * S, scheduled, false), 310 * MS);
+        QCOMPARE(asked, 2);
+        // No estimate (the base lost): the floor stays.
+        estimate = -1;
+        QCOMPARE(floor.atD(T0 + 3 * S, scheduled, false), 310 * MS);
+    }
+
+    void aRouteOrOffsetChangeTakesTheEstimateAtOnce()
+    {
+        qint64 estimate = 520 * MS;
+        auto scheduled = [&](qint64) { return estimate; };
+        const qint64 T0 = 100 * S;
+        PlanFloor floor;
+        floor.asSoon(true, 550 * MS);
+        floor.atD(T0, scheduled, false);
+        // Bluetooth to HDMI: D falls with the new floor, not a second later.
+        estimate = 120 * MS;
+        QCOMPARE(floor.atD(T0 + 100 * MS, scheduled, true), 120 * MS);
+    }
+
+    void backToAsSoonAsItCanAndAtDAgainStartsAfresh()
+    {
+        qint64 estimate = 300 * MS;
+        auto scheduled = [&](qint64) { return estimate; };
+        const qint64 T0 = 100 * S;
+        PlanFloor floor;
+        floor.asSoon(true, 550 * MS);
+        floor.atD(T0, scheduled, false);
+        floor.atD(T0 + S, scheduled, false);
+        QCOMPARE(floor.asSoon(true, 400 * MS), 400 * MS);
+        QCOMPARE(floor.atD(T0 + 5 * S, scheduled, false), 400 * MS);
+        QCOMPARE(floor.atD(T0 + 6 * S, scheduled, false), 300 * MS);
+    }
+
+    void thePlanRebuiltFromARefreshedFloorFollowsTheLine()
+    {
+        // Floor 550 measured as soon as it could, against a line at 320: an echo of 230 ms.
+        qint64 estimate = 0;
+        auto scheduled = [&](qint64) { return estimate; };
+        const qint64 T0 = 100 * S;
+        PlanFloor floor;
+        DelayMove at320 = DelayMove::hold(320);
+        GlidePlan plan(none, at320, floor.asSoon(true, 550 * MS), true);
+        QCOMPARE(plan.delayNs(T0), 550 * MS);
+        estimate = 300 * MS;
+        floor.atD(T0, scheduled, false);
+        plan = GlidePlan(none, at320, floor.atD(T0 + S, scheduled, false), true);
+        QCOMPARE(plan.delayNs(T0 + S), 320 * MS);
     }
 };
 

@@ -5,11 +5,15 @@ INCLUDEPATH += $$PWD
 
 SOURCES += \
     $$PWD/delaymove.cpp \
+    $$PWD/glideplan.cpp \
+    $$PWD/planfloor.cpp \
     $$PWD/synctunables.cpp \
     $$PWD/timepacket.cpp
 
 HEADERS += \
     $$PWD/delaymove.h \
+    $$PWD/glideplan.h \
     $$PWD/monotonic.h \
+    $$PWD/planfloor.h \
     $$PWD/synctunables.h \
     $$PWD/timepacket.h
