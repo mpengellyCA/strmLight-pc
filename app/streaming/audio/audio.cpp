@@ -7,6 +7,12 @@
 
 #include "renderers/sdl.h"
 
+#ifdef HAVE_PIPEWIRE
+// StrmQt fork: Play together's audio path.
+#include "renderers/syncedaudio.h"
+#include "syncsession.h"
+#endif
+
 #include <Limelight.h>
 
 #define TRY_INIT_RENDERER(renderer, opusConfig)        \
@@ -39,6 +45,20 @@ IAudioRenderer* Session::createAudioRenderer(const POPUS_MULTISTREAM_CONFIGURATI
     }
 
     // -------------- Automatic backend selection below this line ---------------
+
+#ifdef HAVE_PIPEWIRE
+    // StrmQt fork: playing together with the TVs needs to know when sound is
+    // heard, which PipeWire says and SDL does not. Only with a Play together
+    // session (the host gave a time port); otherwise as upstream.
+    if (std::shared_ptr<StrmQt::SyncSession> sync = StrmQt::SyncSession::active()) {
+        IAudioRenderer* synced = new SyncedAudioRenderer(sync);
+        if (synced->prepareForPlayback(opusConfig)) {
+            return synced;
+        }
+        delete synced;
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "StrmQt audio: not played together; using SDL");
+    }
+#endif
 
 #if defined(HAVE_SLAUDIO)
     // Steam Link should always have SLAudio

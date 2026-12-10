@@ -4,10 +4,15 @@
 #include "javarandom.h"
 #include "playtogether.h"
 #include "presentedaudiosink.h"
+#include "presentedtime.h"
+#include "prefs.h"
+#include "syncsession.h"
 #include "testutil.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <algorithm>
@@ -431,6 +436,103 @@ private slots:
         // Nothing after stop() puts one back.
         QCOMPARE(m_Scheduler->pump(), -1);
         QVERIFY(!m_Together->plan());
+    }
+
+    // --- SyncSession ---
+
+    void noTimePortIsNoSyncSession()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("strmlight.conf"), QSettings::IniFormat);
+        Prefs prefs(&settings);
+        prefs.setRemotePairing("127.0.0.1", m_Server->port(), "tok", "ab");
+        QVERIFY(!SyncSession::forStream(prefs, 0));
+        prefs.setTimePort(70000);
+        QVERIFY(!SyncSession::forStream(prefs, 0));
+    }
+
+    void aSyncSessionStartsTheClockAndStopsEverything()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("strmlight.conf"), QSettings::IniFormat);
+        Prefs prefs(&settings);
+        QString token = m_Server->pairDevice();
+        prefs.setRemotePairing("127.0.0.1", m_Server->port(), token, CertPin::fetch("127.0.0.1", m_Server->port(), 2000));
+        prefs.setTimePort(m_Server->startTimeService(3 * S));
+        std::shared_ptr<SyncSession> session = SyncSession::forStream(prefs, 0);
+        QVERIFY(session);
+        QVERIFY(!SyncSession::active());
+        QVERIFY(session->start());
+        QCOMPARE(SyncSession::active(), session);
+        // The host's clock is found over UDP.
+        QTRY_VERIFY_WITH_TIMEOUT(session->hostClock().has_value(), 5000);
+        QVERIFY(std::abs(session->hostClock()->offsetNs - 3 * S) < 50 * MS);
+        // One audio writer while the format stays; a new one for another.
+        std::shared_ptr<AudioScheduler> audio = session->audioFor(RATE, 2, PACKET);
+        QVERIFY(audio);
+        QCOMPARE(session->audioFor(RATE, 2, PACKET), audio);
+        QVERIFY(session->audioFor(RATE, 6, PACKET) != audio);
+        QVERIFY(session->overlayLines().contains("StrmQt clock"));
+        session->stop();
+        QVERIFY(!SyncSession::active());
+        QVERIFY(!session->audioFor(RATE, 2, PACKET));
+    }
+
+    void onlyOneSessionIsActive()
+    {
+        auto make = [this]() {
+            auto together = std::shared_ptr<PlayTogether>(std::move(m_Together));
+            return std::make_shared<SyncSession>(together, []() { return std::optional<ClockEstimate::Result>(); },
+                                                 []() { return qint64(0); });
+        };
+        m_Scheduler.reset();
+        std::shared_ptr<SyncSession> a = make();
+        init(); // another PlayTogether for b
+        m_Scheduler.reset();
+        std::shared_ptr<SyncSession> b = make();
+        a->start();
+        QCOMPARE(SyncSession::active(), a);
+        b->start();
+        QCOMPARE(SyncSession::active(), b);
+        a->stop();
+        QCOMPARE(SyncSession::active(), b);
+        b.reset(); // destroyed: stopped, and no longer active
+        QVERIFY(!SyncSession::active());
+    }
+
+    void thePictureFlagIsRaisedOnce()
+    {
+        auto together = std::shared_ptr<PlayTogether>(std::move(m_Together));
+        m_Scheduler.reset();
+        SyncSession session(together, []() { return std::optional<ClockEstimate::Result>(); }, []() { return qint64(0); });
+        QVERIFY(together->reportJson().contains("\"picture\":false"));
+        session.picture();
+        session.picture();
+        QVERIFY(together->reportJson().contains("\"picture\":true"));
+    }
+
+    // --- PresentedTime ---
+
+    void aTimeOnAnotherClockIsMovedToThisOne()
+    {
+        // moonlight-common-c's LiGetMicroseconds (CLOCK_MONOTONIC_RAW from its
+        // start): a packet received 1.5 ms before that clock's now, on ours.
+        qint64 rx = 1'000 * 1000LL;
+        qint64 liNow = 2'500 * 1000LL;
+        QCOMPARE(PresentedTime::onThisClock(rx, liNow, 7 * S), 7 * S - 1500 * 1000LL);
+        // A clock behind ours or ahead of it alike.
+        QCOMPARE(PresentedTime::onThisClock(9 * S, 10 * S, 3 * S), 2 * S);
+    }
+
+    void presentedTimeFollowsTheGraphDelay()
+    {
+        // 1024 ticks of a 48 kHz graph to the device, 240 frames queued, 16 in the converter.
+        QCOMPARE(PresentedTime::pipeWireAheadNs(1024, 1, 48000, 16, 240, 48000),
+                 1024 * S / 48000 + (16 + 240) * S / 48000);
+        // The graph at 44.1 kHz, the stream at 48 kHz: each in its own rate.
+        QCOMPARE(PresentedTime::pipeWireAheadNs(441, 1, 44100, 0, 480, 48000), 10 * MS + 10 * MS);
+        // No rate yet: nothing from the graph.
+        QCOMPARE(PresentedTime::pipeWireAheadNs(1024, 0, 0, 0, 0, 48000), 0LL);
     }
 };
 

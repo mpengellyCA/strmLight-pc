@@ -142,6 +142,14 @@ unix:if(!macx|disable-prebuilts) {
             }
         }
 
+        # StrmQt fork: PipeWire, to play together with the TVs.
+        !disable-pipewire {
+            packagesExist(libpipewire-0.3) {
+                CONFIG += pipewire
+                PKGCONFIG += libpipewire-0.3
+            }
+        }
+
         !disable-x11 {
             packagesExist(x11) {
                 DEFINES += HAS_X11
@@ -442,6 +450,17 @@ gpuslow {
     message(GPU slow build)
 
     DEFINES += GL_IS_SLOW VULKAN_IS_SLOW
+}
+pipewire {
+    message(PipeWire audio for Play together enabled)
+
+    DEFINES += HAVE_PIPEWIRE
+    SOURCES += \
+        streaming/audio/renderers/syncedaudio.cpp \
+        strmqt/platform/pipewiresink.cpp
+    HEADERS += \
+        streaming/audio/renderers/syncedaudio.h \
+        strmqt/platform/pipewiresink.h
 }
 wayland {
     message(Wayland extensions enabled)

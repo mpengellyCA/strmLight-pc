@@ -19,6 +19,7 @@ SOURCES += \
     $$PWD/streampreset.cpp \
     $$PWD/strmqtclient.cpp \
     $$PWD/sunshinevouch.cpp \
+    $$PWD/syncsession.cpp \
     $$PWD/timeresponder.cpp
 
 HEADERS += \
@@ -40,4 +41,5 @@ HEADERS += \
     $$PWD/streampreset.h \
     $$PWD/strmqtclient.h \
     $$PWD/sunshinevouch.h \
+    $$PWD/syncsession.h \
     $$PWD/timeresponder.h

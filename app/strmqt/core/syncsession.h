@@ -1,0 +1,82 @@
+#pragma once
+
+#include "audioscheduler.h"
+#include "clockestimate.h"
+
+#include <QString>
+
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+
+namespace StrmQt {
+
+class HostClock;
+class PlayTogether;
+class Prefs;
+class TimeResponder;
+
+// Playing together for one stream: the host's clock (UDP), the time
+// responder that answers players on this network, the Play together
+// reporter, and the audio writer, started with the stream and stopped with
+// it. The stream's audio and video threads find it through active().
+class SyncSession : public std::enable_shared_from_this<SyncSession>
+{
+public:
+    // The parts a stream needs, from what was stored when this computer was
+    // paired: none (null) when the host has no time port or no address, so
+    // the stream plays as upstream does. The session is not started. The
+    // time responder listens on responderPort (UDP 8339; 0 picks one, for a
+    // test).
+    static std::shared_ptr<SyncSession> forStream(const Prefs& prefs, quint16 responderPort = 8339);
+
+    // From parts made elsewhere (a test). hostClock gives the estimate of
+    // the host's clock; nothing here owns what it reads.
+    SyncSession(std::shared_ptr<PlayTogether> together, AudioScheduler::HostClockFn hostClock,
+                std::function<qint64()> clockNs);
+    ~SyncSession(); // stops
+
+    SyncSession(const SyncSession&) = delete;
+    SyncSession& operator=(const SyncSession&) = delete;
+
+    // The session the stream plays with now; null when there is none.
+    static std::shared_ptr<SyncSession> active();
+    // Starts the clock, the responder and the reporter, and makes this the
+    // active session (it must be held by a shared_ptr). False when the time responder's port is taken (another
+    // StrmLight): the clock and reporter run all the same.
+    bool start();
+    // Stops everything and is no longer active; the audio writer lets its
+    // sink go first, so a renderer can be freed after.
+    void stop();
+
+    // The audio writer for Moonlight's sound in this format: made (and
+    // started) at the first ask, and kept while the format stays, so a sink
+    // rebuilt mid-stream plays on at D.
+    std::shared_ptr<AudioScheduler> audioFor(int rate, int channels, int samplesPerFrame);
+
+    PlayTogether* together() const { return m_Together.get(); }
+    std::optional<ClockEstimate::Result> hostClock() const { return m_HostClockFn(); }
+    // The stream's first picture is up (once; later calls do nothing).
+    void picture();
+    // Lines for the performance overlay: where playing together stands.
+    QString overlayLines() const;
+
+private:
+    std::shared_ptr<PlayTogether> m_Together;
+    AudioScheduler::HostClockFn m_HostClockFn;
+    std::function<qint64()> m_ClockNs;
+    std::unique_ptr<HostClock> m_HostClock;
+    std::unique_ptr<TimeResponder> m_Responder;
+
+    mutable std::mutex m_Lock;
+    std::shared_ptr<AudioScheduler> m_Audio;
+    int m_AudioRate = 0;
+    int m_AudioChannels = 0;
+    int m_AudioFrames = 0;
+    bool m_Started = false;
+    bool m_Stopped = false;
+    bool m_Picture = false;
+};
+
+}

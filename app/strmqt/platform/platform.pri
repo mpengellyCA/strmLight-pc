@@ -3,4 +3,5 @@
 INCLUDEPATH += $$PWD
 
 HEADERS += \
-    $$PWD/presentedaudiosink.h
+    $$PWD/presentedaudiosink.h \
+    $$PWD/presentedtime.h
