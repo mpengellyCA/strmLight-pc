@@ -1,9 +1,12 @@
+#include "capturehelpers.h"
 #include "delaymove.h"
 #include "glideplan.h"
 #include "joingate.h"
 #include "latencystats.h"
 #include "mediaschedule.h"
 #include "planfloor.h"
+#include "rebuildatd.h"
+#include "routeoffset.h"
 #include "synctunables.h"
 #include "timepacket.h"
 #include "timestretch.h"
@@ -720,8 +723,33 @@ private slots:
         QCOMPARE(plan.delayNs(T0 + S), 320 * MS);
     }
     // --- JoinGate ---
-    // aJoinerIsHeldWhileTheHostsSoundStarts needs CaptureSchedule and comes
-    // with the host audio plan.
+
+    void aJoinerIsHeldWhileTheHostsSoundStarts()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        // Moonlight's sound, scheduled at D (its estimated base), the host's sound starting.
+        for (qint64 t = 0; t < 2 * S; t += S / 10) {
+            if (gate.undecided() && CaptureSchedule::mayDecideJoin(false, true)) {
+                gate.decide(false);
+            }
+            QVERIFY2(gate.step(true, true, true, false, T0 + t, TIMEOUT), qPrintable(QString("held at %1").arg(t)));
+        }
+        QVERIFY(gate.undecided());
+        // The host's sound plays: its first packet at D decides; a joiner is let go once in step on the line.
+        QVERIFY(CaptureSchedule::mayDecideJoin(true, false));
+        gate.decide(true);
+        QVERIFY(gate.step(true, false, false, false, T0 + 3 * S, TIMEOUT));
+        QVERIFY(!gate.step(true, true, true, false, T0 + 5 * S, TIMEOUT));
+
+        // The host's sound never comes: Moonlight's decides, as in stage 1.
+        QVERIFY(CaptureSchedule::mayDecideJoin(false, false));
+        // A host's sound that only ever starts is bounded by joinTimeoutS.
+        JoinGate stuck;
+        QVERIFY(stuck.step(true, true, true, false, T0, TIMEOUT));
+        QVERIFY(!CaptureSchedule::mayDecideJoin(false, true));
+        QVERIFY(!stuck.step(true, true, true, false, T0 + 31 * S, TIMEOUT));
+    }
 
     void undecidedTimesOutAndPlaysAsSoonAsItCan()
     {
@@ -1286,6 +1314,155 @@ private slots:
         QCOMPARE(wholeOut.size(), all.size());
         QString off = withinOneLsb("the whole", wholeOut.data(), wholeOut.size(), all.data());
         QVERIFY2(off.isEmpty(), qPrintable(off));
+    }
+
+    // --- RebuildAtD ---
+
+    void aRebuildAtDTakesNoAsSoonDetour()
+    {
+        const qint64 T0 = 100'000 * MS;
+        RebuildAtD r;
+        // Playing at D, the sink is rebuilt: the new one has no time yet.
+        r.rebuilt(true, T0);
+        // Each turn until its first time, the writer stays at D in silence, its packet kept,
+        // the new sink muted: it never plays as soon as it can meanwhile.
+        for (qint64 t = 0; t < 300; t += 5) {
+            QVERIFY2(r.waits(true, false, T0 + t * MS), qPrintable(QString("turn at %1 ms").arg(t)));
+            QVERIFY(r.muted());
+        }
+        // The sink says when it plays: straight to D (the early resync), still muted...
+        QVERIFY(!r.waits(true, true, T0 + 300 * MS));
+        QVERIFY(r.muted());
+        QVERIFY(!r.waits(true, true, T0 + 305 * MS));
+        QVERIFY(r.muted());
+        // ...until its first packet at D plays.
+        r.played();
+        QVERIFY(!r.muted());
+        QVERIFY(!r.waits(true, false, T0 + 310 * MS));
+    }
+
+    void aRebuildAsSoonAsItCanIsNotHeldAtD()
+    {
+        const qint64 T0 = 100'000 * MS;
+        RebuildAtD r;
+        r.rebuilt(false, T0);
+        QVERIFY(!r.waits(true, false, T0));
+        QVERIFY(!r.muted());
+    }
+
+    void leavingDEndsTheWait()
+    {
+        const qint64 T0 = 100'000 * MS;
+        // A move to 0, the host's clock lost, the floor unknown: as soon as it can, heard.
+        RebuildAtD r;
+        r.rebuilt(true, T0);
+        QVERIFY(r.waits(true, false, T0));
+        QVERIFY(!r.waits(false, false, T0 + 5 * MS));
+        QVERIFY(!r.muted());
+        QVERIFY(!r.waits(true, false, T0 + 10 * MS));
+        // Also once it has time but cannot play at D.
+        r.rebuilt(true, T0);
+        QVERIFY(!r.waits(false, true, T0 + 15 * MS));
+        QVERIFY(!r.muted());
+    }
+
+    void aTrackThatNeverSaysIsHeardAfterASecond()
+    {
+        const qint64 T0 = 100'000 * MS;
+        RebuildAtD r;
+        r.rebuilt(true, T0);
+        QVERIFY(r.waits(true, false, T0 + RebuildAtD::kMaxWaitNs));
+        QVERIFY(!r.waits(true, false, T0 + RebuildAtD::kMaxWaitNs + 1));
+        QVERIFY(!r.muted());
+    }
+
+    void aSecondRebuildWhileWaitingWaitsAfresh()
+    {
+        const qint64 T0 = 100'000 * MS;
+        RebuildAtD r;
+        r.rebuilt(true, T0);
+        QVERIFY(r.waits(true, false, T0 + 900 * MS));
+        // Still at D: the next rebuild waits as the first.
+        r.rebuilt(true, T0 + 900 * MS);
+        QVERIFY(r.waits(true, false, T0 + 1500 * MS));
+        QVERIFY(r.muted());
+    }
+
+    // --- RouteOffset ---
+    // switchesOffsetWhenTheRouteChanges needs a host and is in tst_playtogether.
+
+    void routeNames()
+    {
+        // PipeWire's device.bus, device.form-factor and node.name.
+        QCOMPARE(RouteOffset::routeOf("pci", "", "alsa_output.pci-0000_01_00.1.hdmi-stereo"), QString("hdmi"));
+        QCOMPARE(RouteOffset::routeOf("pci", "", "alsa_output.pci-0000_01_00.1.hdmi-stereo-extra2"), QString("hdmi"));
+        QCOMPARE(RouteOffset::routeOf("", "tv", ""), QString("hdmi"));
+        QCOMPARE(RouteOffset::routeOf("bluetooth", "headphone", "bluez_output.AA_BB.1"), QString("bt"));
+        QCOMPARE(RouteOffset::routeOf("pci", "internal", "alsa_output.pci-0000_00_1f.3.analog-stereo"), QString("speaker"));
+        QCOMPARE(RouteOffset::routeOf("pci", "speaker", ""), QString("speaker"));
+        QCOMPARE(RouteOffset::routeOf("usb", "headset", "alsa_output.usb-headset"), QString("other"));
+        QCOMPARE(RouteOffset::routeOf("pci", "headphone", "alsa_output.pci.analog-stereo"), QString("other"));
+        QCOMPARE(RouteOffset::routeOf("", "", ""), QString("other"));
+    }
+
+    void withNoPlayTogetherTheLocalOffsetIsUsed()
+    {
+        int local = 35;
+        RouteOffset offsets([&local](const QString&) { return local; });
+        QCOMPARE(offsets.offsetNs("hdmi"), 35 * MS);
+        QCOMPARE(offsets.offsetNs("bt"), 35 * MS);
+        // Read each time: a change on this player is the next one used.
+        local = -10;
+        QCOMPARE(offsets.offsetNs("hdmi"), -10 * MS);
+    }
+
+    // --- CaptureSchedule helpers ---
+
+    void anEarlyJumpIsWaitedOutToWithin2ms()
+    {
+        auto waitOut = [](qint64 startNs, bool resync, int chunk) -> std::optional<qint64> {
+            int rate = 48000;
+            qint64 jumpNs = 20 * MS;
+            qint64 error = startNs;
+            for (int turn = 0; turn < 10'000; turn++) {
+                int frames = CaptureSchedule::jumpFrames(error, rate, jumpNs, resync);
+                if (frames >= -1) {
+                    return error;
+                }
+                int silence = std::min(-frames, chunk);
+                error += silence * 1'000'000'000LL / rate;
+                resync = CaptureSchedule::stillResyncing(frames);
+            }
+            return std::nullopt; // never played
+        };
+        // Whatever the size, the jump goes on, a silence chunk at a time, until within 2 ms.
+        for (qint64 ms : {3, 17, 21, 45, 120, 300, 700}) {
+            for (bool resync : {false, true}) {
+                for (int chunk : {240, 480}) {
+                    std::optional<qint64> left = waitOut(-ms * MS, resync, chunk);
+                    QVERIFY2(left, "never played");
+                    if (ms > 20 || resync) {
+                        QVERIFY2(std::abs(*left) < 2 * MS,
+                                 qPrintable(QString("%1 ms early (resync %2, chunk %3): %4 ms left")
+                                            .arg(ms).arg(resync).arg(chunk).arg(*left / 1e6)));
+                    }
+                }
+            }
+        }
+        // Under jumpMs and not a resync it is no jump: the nudges take it, as before.
+        QCOMPARE(*waitOut(-17 * MS, false, 240), -17 * MS);
+        // Late is taken out at once, in one skip.
+        QCOMPARE(CaptureSchedule::jumpFrames(45 * MS, 48000, 20 * MS, false), 45 * 48);
+        QVERIFY(!CaptureSchedule::stillResyncing(45 * 48));
+    }
+
+    void silenceForAnEmptyQueueResyncsTheHostsSound()
+    {
+        QVERIFY(CaptureSchedule::starvedResyncs(true));
+        QCOMPARE(CaptureSchedule::jumpFrames(3 * MS, 48000, 20 * MS, CaptureSchedule::starvedResyncs(true)), 3 * 48);
+        QCOMPARE(CaptureSchedule::jumpFrames(3 * MS, 48000, 20 * MS, false), 1);
+        // Moonlight's sound keeps its nudges, which take such a slip out in about a second.
+        QVERIFY(!CaptureSchedule::starvedResyncs(false));
     }
 };
 

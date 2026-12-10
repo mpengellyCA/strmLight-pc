@@ -4,6 +4,7 @@
 INCLUDEPATH += $$PWD
 
 SOURCES += \
+    $$PWD/capturehelpers.cpp \
     $$PWD/clockestimate.cpp \
     $$PWD/delaymove.cpp \
     $$PWD/glideplan.cpp \
@@ -11,11 +12,14 @@ SOURCES += \
     $$PWD/latencystats.cpp \
     $$PWD/mediaschedule.cpp \
     $$PWD/planfloor.cpp \
+    $$PWD/rebuildatd.cpp \
+    $$PWD/routeoffset.cpp \
     $$PWD/synctunables.cpp \
     $$PWD/timestretch.cpp \
     $$PWD/timepacket.cpp
 
 HEADERS += \
+    $$PWD/capturehelpers.h \
     $$PWD/clockestimate.h \
     $$PWD/delaymove.h \
     $$PWD/glideplan.h \
@@ -24,6 +28,8 @@ HEADERS += \
     $$PWD/mediaschedule.h \
     $$PWD/monotonic.h \
     $$PWD/planfloor.h \
+    $$PWD/rebuildatd.h \
+    $$PWD/routeoffset.h \
     $$PWD/synctunables.h \
     $$PWD/timestretch.h \
     $$PWD/timepacket.h

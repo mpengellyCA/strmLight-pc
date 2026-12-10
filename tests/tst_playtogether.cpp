@@ -2,6 +2,7 @@
 #include "fakestrmqt.h"
 #include "json.h"
 #include "playtogether.h"
+#include "routeoffset.h"
 #include "testutil.h"
 
 #include <QJsonDocument>
@@ -293,6 +294,38 @@ private slots:
         m_Together->tick();
         QCOMPARE(m_Server->settingsPosts().size(), 1);
         QCOMPARE(m_Together->offsetMsFor("bt"), 35);
+    }
+
+    // RouteOffsetTest, the part that needs a host.
+    void switchesOffsetWhenTheRouteChanges()
+    {
+        const qint64 MS = 1'000'000LL;
+        auto hostOffsets = [this](const QByteArray& offsets) {
+            m_Server->setSyncAnswer(answerWith(",\"settings\":{\"synced\":true,\"offsets\":" + offsets + ",\"migrated\":true}"));
+            m_Together->tick();
+        };
+        hostOffsets("{\"hdmi\":-20,\"bt\":150}");
+        PlayTogether* together = m_Together.get();
+        RouteOffset offsets([together](const QString& route) { return together->offsetMsFor(route); });
+        QString routed = "hdmi";
+        auto ask = [&routed]() { return routed; };
+        qint64 now = 5'000'000'000LL;
+        QCOMPARE(offsets.routeAt(now, ask), QString("hdmi"));
+        QCOMPARE(offsets.offsetNs("hdmi"), -20 * MS);
+
+        // Headphones paired: not seen until the route is next asked, a second on.
+        routed = "bt";
+        QCOMPARE(offsets.routeAt(now + 500 * MS, ask), QString("hdmi"));
+        QCOMPARE(offsets.routeAt(now + 1000 * MS, ask), QString("bt"));
+        QCOMPARE(offsets.offsetNs("bt"), 150 * MS);
+
+        // Live: the host's new offset for the route is the next one used.
+        hostOffsets("{\"hdmi\":-20,\"bt\":200}");
+        QCOMPARE(offsets.offsetNs("bt"), 200 * MS);
+        QCOMPARE(offsets.offsetNs("speaker"), 0LL);
+
+        // Without a host to ask there is no offset.
+        QCOMPARE(RouteOffset(nullptr).offsetNs("bt"), 0LL);
     }
 
     void migrationWaitsForTheRealRoute()
