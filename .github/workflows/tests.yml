@@ -18,11 +18,13 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
+          # moonlight-common-c's Limelight.h, for the integration tests.
+          submodules: true
 
-      - name: Install OpenSSL
+      - name: Install OpenSSL, PipeWire and SDL
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config
+          sudo apt-get install -y libssl-dev pkg-config libpipewire-0.3-dev pipewire-bin libsdl2-dev
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -31,9 +33,9 @@ jobs:
           version: ${{ env.QT_VERSION }}
           aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
 
+      # The same script runs these locally (scripts/ci-local.sh).
       - name: Build and run the tests
-        run: |
-          mkdir -p build/tests && cd build/tests
-          qmake ../../tests/tests.pro
-          make -j4
-          QT_QPA_PLATFORM=offscreen ./strmlight-tests
+        run: JOBS=4 scripts/ci-local.sh tests
+
+      - name: Build and run the integration tests (a private PipeWire)
+        run: JOBS=4 scripts/ci-local.sh integration
