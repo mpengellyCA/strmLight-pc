@@ -12,6 +12,7 @@ SOURCES += \
     $$PWD/mediaschedule.cpp \
     $$PWD/planfloor.cpp \
     $$PWD/synctunables.cpp \
+    $$PWD/timestretch.cpp \
     $$PWD/timepacket.cpp
 
 HEADERS += \
@@ -24,4 +25,5 @@ HEADERS += \
     $$PWD/monotonic.h \
     $$PWD/planfloor.h \
     $$PWD/synctunables.h \
+    $$PWD/timestretch.h \
     $$PWD/timepacket.h

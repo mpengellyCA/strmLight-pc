@@ -6,6 +6,7 @@
 #include "planfloor.h"
 #include "synctunables.h"
 #include "timepacket.h"
+#include "timestretch.h"
 #include "javarandom.h"
 
 #include <QFile>
@@ -58,6 +59,74 @@ qint64 steady(MediaSchedule& schedule, int from, int packets, qint64 late)
         schedule.arrived(ts, local + 50 * MS, local);
     }
     return local;
+}
+
+
+// --- TimeStretch helpers ---
+
+constexpr int RATE = 48000;
+
+template <typename T>
+std::vector<T> concat(std::vector<T> a, const std::vector<T>& b)
+{
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+// Feeds `pcm` in 1000-frame pieces at `speed` and returns everything that came out, flush included.
+std::vector<int16_t> run(TimeStretch& stretch, const std::vector<int16_t>& pcm, int channels, double speed)
+{
+    std::vector<int16_t> out;
+    int frames = int(pcm.size()) / channels;
+    for (int at = 0; at < frames; at += 1000) {
+        int n = std::min(1000, frames - at);
+        out = concat(out, stretch.process(pcm.data(), at, n, speed));
+    }
+    return concat(out, stretch.flush());
+}
+
+std::vector<int16_t> sine(double hz, double seconds, int channels)
+{
+    int frames = int(RATE * seconds);
+    std::vector<int16_t> pcm(static_cast<size_t>(frames * channels));
+    for (int i = 0; i < frames; i++) {
+        int16_t v = int16_t(int(12000 * std::sin(2 * M_PI * hz * i / RATE)));
+        for (int c = 0; c < channels; c++) {
+            pcm[size_t(i * channels + c)] = v;
+        }
+    }
+    return pcm;
+}
+
+int zeroCrossings(const std::vector<int16_t>& pcm, int channels)
+{
+    int count = 0;
+    for (size_t i = 1; i < pcm.size() / size_t(channels); i++) {
+        if ((pcm[(i - 1) * channels] < 0) != (pcm[i * channels] < 0)) {
+            count++;
+        }
+    }
+    return count;
+}
+
+// A ramp: each frame's value is its index, so a cut or a repeat shows.
+std::vector<int16_t> ramp(int from, int frames)
+{
+    std::vector<int16_t> pcm(static_cast<size_t>(frames));
+    for (int i = 0; i < frames; i++) {
+        pcm[size_t(i)] = int16_t(from + i);
+    }
+    return pcm;
+}
+
+// `pcm` as float, full scale ±1.
+std::vector<float> toFloat(const std::vector<int16_t>& pcm)
+{
+    std::vector<float> f(pcm.size());
+    for (size_t i = 0; i < pcm.size(); i++) {
+        f[i] = pcm[i] / 32768.0f;
+    }
+    return f;
 }
 
 }
@@ -981,6 +1050,242 @@ private slots:
         QCOMPARE(schedule.reportWindowS(), 30);
         schedule.setReportWindowS(120);
         QCOMPARE(schedule.reportWindowS(), 120);
+    }
+
+    // --- TimeStretch ---
+
+    void speedOneIsUntouched()
+    {
+        JavaRandom random(1);
+        std::vector<int16_t> pcm(2 * 5000);
+        for (auto& v : pcm) {
+            v = int16_t(random.nextInt(65536));
+        }
+        TimeStretch stretch(RATE, 2);
+        QVERIFY(run(stretch, pcm, 2, 1.0) == pcm);
+    }
+
+    void lengthFollowsSpeed()
+    {
+        JavaRandom random(2);
+        std::vector<int16_t> pcm(static_cast<size_t>(RATE * 10 * 2));
+        for (auto& v : pcm) {
+            v = int16_t(random.nextInt(20000) - 10000);
+        }
+        TimeStretch stretch(RATE, 2);
+        std::vector<int16_t> out = run(stretch, pcm, 2, 0.97);
+        double seconds = out.size() / 2.0 / RATE;
+        NEAR("seconds", 10 / 0.97, seconds, 0.010);
+    }
+
+    void pitchIsKept()
+    {
+        std::vector<int16_t> in = sine(1000, 5, 1);
+        TimeStretch stretch(RATE, 1);
+        std::vector<int16_t> out = run(stretch, in, 1, 1.03);
+        double inRate = zeroCrossings(in, 1) / (in.size() / double(RATE));
+        double outRate = zeroCrossings(out, 1) / (out.size() / double(RATE));
+        NEAR("pitch", inRate, outRate, inRate * 0.005);
+    }
+
+    void speedIsClamped()
+    {
+        JavaRandom random(4);
+        std::vector<int16_t> pcm(static_cast<size_t>(RATE * 3));
+        for (auto& v : pcm) {
+            v = int16_t(random.nextInt(20000) - 10000);
+        }
+        TimeStretch a(RATE, 1), b(RATE, 1);
+        QVERIFY(run(a, pcm, 1, 1.03) == run(b, pcm, 1, 1.2));
+    }
+
+    void stereoStaysAligned()
+    {
+        JavaRandom random(5);
+        std::vector<int16_t> pcm(static_cast<size_t>(RATE * 2 * 2));
+        for (size_t i = 0; i < pcm.size(); i += 2) {
+            pcm[i] = pcm[i + 1] = int16_t(random.nextInt(20000) - 10000);
+        }
+        TimeStretch stretch(RATE, 2);
+        std::vector<int16_t> out = run(stretch, pcm, 2, 0.98);
+        QVERIFY(!out.empty());
+        for (size_t i = 0; i < out.size(); i += 2) {
+            QCOMPARE(out[i], out[i + 1]);
+        }
+    }
+
+    void heldFramesAccountsForEverything()
+    {
+        JavaRandom random(6);
+        TimeStretch stretch(RATE, 2);
+        double expected = 0;
+        qint64 emitted = 0;
+        for (double speed : {0.97, 1.0, 1.03, 1.0, 0.97}) {
+            for (int k = 0; k < 40; k++) {
+                std::vector<int16_t> pcm(2 * 1000);
+                for (auto& v : pcm) {
+                    v = int16_t(random.nextInt(20000) - 10000);
+                }
+                emitted += qint64(stretch.process(pcm.data(), 0, 1000, speed).size()) / 2;
+                expected += 1000 / speed;
+                NEAR("held", expected, emitted + stretch.heldFrames(), 960);
+            }
+        }
+        emitted += qint64(stretch.flush().size()) / 2;
+        QCOMPARE(stretch.heldFrames(), 0);
+        NEAR("emitted", expected, emitted, 960);
+    }
+
+    void returningToSpeedOneIsSeamless()
+    {
+        TimeStretch stretch(RATE, 1);
+        std::vector<int16_t> out;
+        double expected = 0;
+        int n = 0;
+        for (double speed : {1.03, 1.0, 0.97, 1.0}) {
+            for (int k = 0; k < 100; k++) {
+                std::vector<int16_t> pcm(480);
+                for (int i = 0; i < 480; i++, n++) {
+                    pcm[size_t(i)] = int16_t(int(12000 * std::sin(2 * M_PI * 440 * n / RATE)));
+                }
+                out = concat(out, stretch.process(pcm.data(), 0, 480, speed));
+                expected += 480 / speed;
+            }
+        }
+        out = concat(out, stretch.flush());
+        double limit = 1.5 * 12000 * 2 * M_PI * 440 / RATE;
+        for (size_t i = 1; i < out.size(); i++) {
+            QVERIFY2(std::abs(out[i] - out[i - 1]) <= limit, qPrintable(QString("step at %1").arg(i)));
+        }
+        NEAR("length", expected / RATE, out.size() / double(RATE), 0.010);
+    }
+
+    void processIntoGivesTheSameSoundInOneBuffer()
+    {
+        JavaRandom random(9);
+        TimeStretch a(RATE, 2), b(RATE, 2);
+        const int16_t* buffer = nullptr;
+        int bufferFrames = 0;
+        for (double speed : {1.0, 0.97, 1.0, 1.03, 1.0}) {
+            for (int k = 0; k < 30; k++) {
+                std::vector<int16_t> pcm(2 * 240);
+                for (auto& v : pcm) {
+                    v = int16_t(random.nextInt(20000) - 10000);
+                }
+                std::vector<int16_t> expected = a.process(pcm.data(), 0, 240, speed);
+                int frames = b.processInto(pcm.data(), 0, 240, speed);
+                QCOMPARE(int(expected.size()) / 2, frames);
+                QVERIFY(std::vector<int16_t>(b.output(), b.output() + frames * 2) == expected);
+                if (buffer && frames > 0 && frames <= bufferFrames) {
+                    // Reused, not made afresh, once it is big enough.
+                    QVERIFY(buffer == b.output());
+                }
+                if (b.output() != buffer) {
+                    buffer = b.output();
+                    bufferFrames = frames;
+                }
+                bufferFrames = std::max(bufferFrames, frames);
+                QCOMPARE(a.heldFrames(), b.heldFrames());
+            }
+        }
+    }
+
+    void theEndOfAGlideHandsOutEverythingSoTheNextPacketFollowsOn()
+    {
+        TimeStretch stretch(8000, 1);
+        int n = 0;
+        for (int k = 0; k < 25; k++, n += 40) {
+            stretch.process(ramp(n, 40).data(), 0, 40, 1.03);
+        }
+        // What it holds comes out to the last frame fed, nothing left out.
+        std::vector<int16_t> rest = stretch.flush();
+        QVERIFY(!rest.empty());
+        for (size_t i = 1; i < rest.size(); i++) {
+            QCOMPARE(rest[i], int16_t(rest[i - 1] + 1));
+        }
+        QCOMPARE(int(rest.back()), n - 1);
+        // The next packet, raw, follows on from it.
+        std::vector<int16_t> next = stretch.process(ramp(n, 40).data(), 0, 40, 1.0);
+        QCOMPARE(int(next[0]), n);
+    }
+
+    void aGlideTooShortToStartHandsOutEverythingItWasFed()
+    {
+        TimeStretch stretch(8000, 1);
+        // Under one 20 ms frame (160 frames here): not started; faster, it must still not drop any.
+        QCOMPARE(stretch.process(ramp(0, 100).data(), 0, 100, 1.03).size(), size_t(0));
+        std::vector<int16_t> rest = stretch.flush();
+        QCOMPARE(rest.size(), size_t(100));
+        for (size_t i = 1; i < rest.size(); i++) {
+            QCOMPARE(rest[i], int16_t(rest[i - 1] + 1));
+        }
+        QCOMPARE(int(rest.back()), 99);
+    }
+
+    void floatMatchesShort()
+    {
+        auto withinOneLsb = [](const char* what, const int16_t* expected, size_t count, const float* got) {
+            for (size_t i = 0; i < count; i++) {
+                double lsb = std::abs(expected[i] - got[i] * 32768.0);
+                if (lsb > 1) {
+                    return QString("%1: %2 LSB off at %3").arg(what).arg(lsb).arg(i);
+                }
+            }
+            return QString();
+        };
+        JavaRandom random(11);
+        TimeStretch shorts(RATE, 2), floats(RATE, 2);
+        const float* buffer = nullptr;
+        int bufferFrames = 0;
+        int n = 0;
+        for (double speed : {1.0, 0.97, 1.0, 1.03, 0.99, 1.0}) {
+            for (int k = 0; k < 40; k++) {
+                std::vector<int16_t> pcm(2 * 480);
+                for (int i = 0; i < 480; i++, n++) {
+                    double wave = 14000 * std::sin(2 * M_PI * 330 * n / RATE);
+                    int16_t v = int16_t(int(wave + random.nextInt(4000) - 2000));
+                    pcm[size_t(2 * i)] = v;
+                    pcm[size_t(2 * i + 1)] = int16_t(v / 2);
+                }
+                int s = shorts.processInto(pcm.data(), 0, 480, speed);
+                std::vector<float> f32 = toFloat(pcm);
+                int f = floats.processInto(f32.data(), 0, 480, speed);
+                QCOMPARE(s, f);
+                QString off = withinOneLsb("frames", shorts.output(), size_t(s * 2), floats.floatOutput());
+                QVERIFY2(off.isEmpty(), qPrintable(off));
+                QCOMPARE(shorts.heldFrames(), floats.heldFrames());
+                if (buffer && f > 0 && f <= bufferFrames) {
+                    QVERIFY(buffer == floats.floatOutput());
+                }
+                if (floats.floatOutput() != buffer) {
+                    buffer = floats.floatOutput();
+                    bufferFrames = f;
+                }
+                bufferFrames = std::max(bufferFrames, f);
+            }
+            if (speed == 0.99) {
+                // The end of a glide hands out the same in either.
+                std::vector<int16_t> rest = shorts.flush();
+                std::vector<float> restF = floats.flushFloat();
+                QCOMPARE(rest.size(), restF.size());
+                QString off = withinOneLsb("the flush", rest.data(), rest.size(), restF.data());
+                QVERIFY2(off.isEmpty(), qPrintable(off));
+            }
+        }
+        // As a whole, too.
+        std::vector<int16_t> pcm = sine(1000, 2, 1);
+        TimeStretch whole(RATE, 1);
+        std::vector<int16_t> wholeOut = run(whole, pcm, 1, 1.03);
+        TimeStretch one(RATE, 1);
+        std::vector<float> in = toFloat(pcm);
+        std::vector<float> all;
+        for (int at = 0; at < int(in.size()); at += 1000) {
+            all = concat(all, one.process(in.data(), at, std::min(1000, int(in.size()) - at), 1.03));
+        }
+        all = concat(all, one.flushFloat());
+        QCOMPARE(wholeOut.size(), all.size());
+        QString off = withinOneLsb("the whole", wholeOut.data(), wholeOut.size(), all.data());
+        QVERIFY2(off.isEmpty(), qPrintable(off));
     }
 };
 
