@@ -8,9 +8,16 @@ import ComputerManager 1.0
 import SdlGamepadKeyNavigation 1.0
 import SystemProperties 1.0
 
+import StrmQt 1.0
+
 Flickable {
     id: settingsPage
     objectName: qsTr("Settings")
+
+    // StrmQt fork: while StrmQt sends the picture and sound settings, they
+    // are shown here but set in StrmQt.
+    readonly property bool fromStrmQt: StrmLight.streamFromStrmQt
+    readonly property string fromStrmQtNote: qsTr("Set in StrmQt (Settings › StrmLight › Picture and sound)")
 
     signal languageChanged()
 
@@ -99,16 +106,97 @@ Flickable {
         width: settingsPage.width / 2
         spacing: 15
 
+        // StrmQt fork: StrmLight's own settings.
         GroupBox {
-            id: basicSettingsGroupBox
+            id: strmqtSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Basic Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("StrmQt") + "</font>"
             font.pointSize: 12
 
             Column {
                 anchors.fill: parent
                 spacing: 5
+
+                Label {
+                    width: parent.width
+                    text: StrmLight.pairedHost ? qsTr("Paired with %1").arg(StrmLight.pairedHost)
+                                               : qsTr("Not paired with a StrmQt yet")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Button {
+                    text: StrmLight.pairedHost ? qsTr("Pair with another StrmQt") : qsTr("Pair with StrmQt")
+                    onClicked: {
+                        StrmLight.setup()
+                        stackView.pop(null)
+                    }
+                }
+
+                CheckBox {
+                    width: parent.width
+                    text: qsTr("Connect to StrmQt when StrmLight starts")
+                    font.pointSize: 12
+                    checked: StrmLight.connectOnLaunch
+                    onCheckedChanged: StrmLight.connectOnLaunch = checked
+                }
+
+                CheckBox {
+                    width: parent.width
+                    text: qsTr("Start StrmLight when I sign in")
+                    font.pointSize: 12
+                    checked: StrmLight.startWithSession
+                    onCheckedChanged: StrmLight.startWithSession = checked
+                }
+
+                Label {
+                    width: parent.width
+                    id: soundOffsetTitle
+                    text: qsTr("Sound offset: %1 ms").arg(soundOffsetSlider.value)
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("When playing together with other devices, delays this one's sound. Raise it if the sound here is ahead of the others; lower it if it lags.")
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                }
+
+                Slider {
+                    id: soundOffsetSlider
+                    width: parent.width
+                    from: StrmLight.minSoundOffsetMs
+                    to: StrmLight.maxSoundOffsetMs
+                    stepSize: 5
+                    snapMode: Slider.SnapAlways
+                    value: StrmLight.soundOffsetMs
+                    onMoved: StrmLight.soundOffsetMs = value
+                }
+            }
+        }
+
+        GroupBox {
+            id: basicSettingsGroupBox
+            width: (parent.width - (parent.leftPadding + parent.rightPadding))
+            padding: 12
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("Basic Settings") + "</font>"
+            font.pointSize: 12
+
+            Column {
+                anchors.fill: parent
+                spacing: 5
+
+                Label {
+                    width: parent.width
+                    visible: settingsPage.fromStrmQt
+                    text: settingsPage.fromStrmQtNote
+                    color: Brand.amber
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                }
 
                 Label {
                     width: parent.width
@@ -129,6 +217,8 @@ Flickable {
                 Row {
                     spacing: 5
                     width: parent.width
+                    // StrmQt fork
+                    enabled: !settingsPage.fromStrmQt
 
                     AutoResizingComboBox {
                         property int lastIndexValue
@@ -685,6 +775,8 @@ Flickable {
                 Row {
                     width: parent.width
                     spacing: 5
+                    // StrmQt fork
+                    enabled: !settingsPage.fromStrmQt
 
                     Slider {
                         id: slider
@@ -837,7 +929,7 @@ Flickable {
                         hoverEnabled: true
                         text: qsTr("Frame pacing")
                         font.pointSize:  12
-                        enabled: StreamingPreferences.enableVsync
+                        enabled: StreamingPreferences.enableVsync && !settingsPage.fromStrmQt
                         checked: StreamingPreferences.enableVsync && StreamingPreferences.framePacing
                         onCheckedChanged: {
                             StreamingPreferences.framePacing = checked
@@ -855,8 +947,8 @@ Flickable {
                     text: qsTr("Enable HDR")
                     font.pointSize: 12
 
-                    enabled: SystemProperties.supportsHdr
-                    checked: enabled && StreamingPreferences.enableHdr
+                    enabled: SystemProperties.supportsHdr && !settingsPage.fromStrmQt
+                    checked: SystemProperties.supportsHdr && StreamingPreferences.enableHdr
                     onCheckedChanged: {
                         StreamingPreferences.enableHdr = checked
                     }
@@ -879,12 +971,21 @@ Flickable {
             id: audioSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Audio Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("Audio Settings") + "</font>"
             font.pointSize: 12
 
             Column {
                 anchors.fill: parent
                 spacing: 5
+
+                Label {
+                    width: parent.width
+                    visible: settingsPage.fromStrmQt
+                    text: settingsPage.fromStrmQtNote
+                    color: Brand.amber
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                }
 
                 Label {
                     width: parent.width
@@ -910,6 +1011,7 @@ Flickable {
                     }
 
                     id: audioComboBox
+                    enabled: !settingsPage.fromStrmQt
                     textRole: "text"
                     model: ListModel {
                         id: audioListModel
@@ -972,7 +1074,7 @@ Flickable {
             id: hostSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Host Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("Host Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -992,6 +1094,8 @@ Flickable {
 
                 CheckBox {
                     id: quitAppAfter
+                    // StrmQt fork: StrmQt's desktop is never quit from here.
+                    visible: false
                     width: parent.width
                     text: qsTr("Quit app on host PC after ending stream")
                     font.pointSize: 12
@@ -1012,7 +1116,7 @@ Flickable {
             id: uiSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("UI Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("UI Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -1274,7 +1378,8 @@ Flickable {
                 }
 
                 CheckBox {
-                    visible: SystemProperties.hasDiscordIntegration
+                    // StrmQt fork: no Discord presence.
+                    visible: false
                     id: discordPresenceCheck
                     width: parent.width
                     text: qsTr("Discord Rich Presence integration")
@@ -1321,7 +1426,7 @@ Flickable {
             id: inputSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Input Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("Input Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -1469,7 +1574,7 @@ Flickable {
             id: gamepadSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Gamepad Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("Gamepad Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -1544,7 +1649,7 @@ Flickable {
             id: advancedSettingsGroupBox
             width: (parent.width - (parent.leftPadding + parent.rightPadding))
             padding: 12
-            title: "<font color=\"skyblue\">" + qsTr("Advanced Settings") + "</font>"
+            title: "<font color=\"" + Brand.amber + "\">" + qsTr("Advanced Settings") + "</font>"
             font.pointSize: 12
 
             Column {
@@ -1628,6 +1733,7 @@ Flickable {
                     }
 
                     id: codecComboBox
+                    enabled: !settingsPage.fromStrmQt
                     textRole: "text"
                     model: ListModel {
                         id: codecListModel
@@ -1763,6 +1869,8 @@ Flickable {
 
                 CheckBox {
                     id: enableMdns
+                    // StrmQt fork: StrmQt is found by its own broadcast, not mDNS.
+                    visible: false
                     width: parent.width
                     text: qsTr("Automatically find PCs on the local network (Recommended)")
                     font.pointSize: 12
@@ -1784,6 +1892,8 @@ Flickable {
 
                 CheckBox {
                     id: detectNetworkBlocking
+                    // StrmQt fork: the test asks moonlight-stream.org; off and hidden.
+                    visible: false
                     width: parent.width
                     text: qsTr("Automatically detect blocked connections (Recommended)")
                     font.pointSize: 12

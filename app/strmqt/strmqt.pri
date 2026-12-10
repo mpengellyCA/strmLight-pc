@@ -4,9 +4,15 @@ include(core/core.pri)
 include(sync/sync.pri)
 
 SOURCES += \
-    $$PWD/brand.cpp
+    $$PWD/brand.cpp \
+    $$PWD/computerstore.cpp \
+    $$PWD/controller.cpp \
+    $$PWD/moonlightpairer.cpp
 
 HEADERS += \
-    $$PWD/brand.h
+    $$PWD/brand.h \
+    $$PWD/computerstore.h \
+    $$PWD/controller.h \
+    $$PWD/moonlightpairer.h
 
 RESOURCES += $$PWD/strmqt.qrc

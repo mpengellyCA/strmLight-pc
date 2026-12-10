@@ -15,7 +15,7 @@ QtObject {
     readonly property color textDisabled: "#4A453F"
     readonly property color amber: "#F0A02A"
     readonly property color amberMuted: "#7A5416"
-    readonly property color onAmber: "#0C0B0A"
+    readonly property color amberInk: "#0C0B0A"
 
     readonly property string display: "Archivo"
     readonly property string body: "Public Sans"

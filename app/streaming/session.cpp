@@ -78,7 +78,11 @@ void Session::clStageFailed(int stage, int errorCode)
 {
     // Perform the port test now, while we're on the async connection thread and not blocking the UI.
     unsigned int portFlags = LiGetPortFlagsFromStage(stage);
-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    // StrmQt fork: StrmLight streams on the local network, so the Internet
+    // connection test (Moonlight's server) runs only when asked for.
+    s_ActiveSession->m_PortTestResults = s_ActiveSession->m_Preferences->detectNetworkBlocking
+            ? LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags) : 0;
+    s_ActiveSession->m_StrmQtEndReason = 2;
 
     char failingPorts[128];
     LiStringifyPortFlags(portFlags, ", ", failingPorts, sizeof(failingPorts));
@@ -88,7 +92,10 @@ void Session::clStageFailed(int stage, int errorCode)
 void Session::clConnectionTerminated(int errorCode)
 {
     unsigned int portFlags = LiGetPortFlagsFromTerminationErrorCode(errorCode);
-    s_ActiveSession->m_PortTestResults = LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags);
+    // StrmQt fork: see clStageFailed.
+    s_ActiveSession->m_PortTestResults = s_ActiveSession->m_Preferences->detectNetworkBlocking
+            ? LiTestClientConnectivity(CONN_TEST_SERVER, 443, portFlags) : 0;
+    s_ActiveSession->m_StrmQtEndReason = errorCode == ML_ERROR_GRACEFUL_TERMINATION ? 1 : 2;
 
     // Display the termination dialog if this was not intended
     switch (errorCode) {
@@ -1739,9 +1746,9 @@ void Session::setShouldExit(bool quitHostApp)
     // override whatever the preferences say and do it. If the
     // caller doesn't override to force quit, let the preferences
     // dictate what we do.
-    if (quitHostApp) {
-        m_Preferences->quitAppAfter = true;
-    }
+    // StrmQt fork: StrmLight never quits StrmQt on the host; leaving the
+    // stream only disconnects.
+    Q_UNUSED(quitHostApp);
 
     m_ShouldExit = true;
 }

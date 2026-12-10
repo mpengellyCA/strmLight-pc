@@ -987,7 +987,8 @@ int main(int argc, char *argv[])
 
     switch (commandLineParserResult) {
     case GlobalCommandLineParser::NormalStartRequested:
-        initialView = "qrc:/gui/PcView.qml";
+        // StrmQt fork: StrmLight's one page instead of the host list.
+        initialView = "qrc:/gui/SettingsView.qml";
         break;
     case GlobalCommandLineParser::StreamRequested:
         {

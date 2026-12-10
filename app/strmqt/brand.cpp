@@ -1,4 +1,5 @@
 #include "brand.h"
+#include "controller.h"
 
 #include <QFont>
 #include <QFontDatabase>
@@ -11,8 +12,12 @@ namespace Brand {
 void loadFonts(QGuiApplication& app)
 {
     static const char* const kFonts[] = {
-        ":/strmqt/res/fonts/Archivo.ttf",
-        ":/strmqt/res/fonts/PublicSans.ttf",
+        ":/strmqt/res/fonts/Archivo-SemiBold.ttf",
+        ":/strmqt/res/fonts/Archivo-Bold.ttf",
+        ":/strmqt/res/fonts/PublicSans-Regular.ttf",
+        ":/strmqt/res/fonts/PublicSans-Medium.ttf",
+        ":/strmqt/res/fonts/PublicSans-SemiBold.ttf",
+        ":/strmqt/res/fonts/PublicSans-Bold.ttf",
         ":/strmqt/res/fonts/IBMPlexMono-Regular.ttf",
         ":/strmqt/res/fonts/IBMPlexMono-Medium.ttf",
         ":/strmqt/res/fonts/IBMPlexMono-SemiBold.ttf",
@@ -44,6 +49,10 @@ void registerQml()
 {
     qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/strmqt/qml/Brand.qml")),
                              "StrmQt", 1, 0, "Brand");
+    qmlRegisterSingletonType<StrmLightController>("StrmQt", 1, 0, "StrmLight",
+                                                  [](QQmlEngine*, QJSEngine*) -> QObject* {
+                                                      return new StrmLightController();
+                                                  });
 }
 
 }

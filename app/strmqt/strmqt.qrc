@@ -2,11 +2,20 @@
     <qresource prefix="/strmqt">
         <file>res/strmlight.svg</file>
         <file>res/symbol.svg</file>
-        <file>res/fonts/Archivo.ttf</file>
-        <file>res/fonts/PublicSans.ttf</file>
+        <file>res/fonts/Archivo-SemiBold.ttf</file>
+        <file>res/fonts/Archivo-Bold.ttf</file>
+        <file>res/fonts/PublicSans-Regular.ttf</file>
+        <file>res/fonts/PublicSans-Medium.ttf</file>
+        <file>res/fonts/PublicSans-SemiBold.ttf</file>
+        <file>res/fonts/PublicSans-Bold.ttf</file>
         <file>res/fonts/IBMPlexMono-Regular.ttf</file>
         <file>res/fonts/IBMPlexMono-Medium.ttf</file>
         <file>res/fonts/IBMPlexMono-SemiBold.ttf</file>
         <file>qml/Brand.qml</file>
+        <file>qml/BrandButton.qml</file>
+        <file>qml/StrmQtStreamSegue.qml</file>
+        <file>qml/StrmQtView.qml</file>
+        <file>qml/Tick.qml</file>
+        <file>qml/Wordmark.qml</file>
     </qresource>
 </RCC>
