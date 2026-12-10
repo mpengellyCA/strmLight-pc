@@ -395,20 +395,39 @@ private slots:
         QCOMPARE(m_Server->requests.load(), 0);
     }
 
-    void syncReportsTheLatencyAndReadsTheDelay()
+    void syncPostsTheReportAsIsAndReadsTheDelay()
     {
         QString token = m_Server->pairDevice();
         PinnedHttp http("127.0.0.1", m_Server->port(), fingerprint());
-        StrmQtClient::SyncAnswer answer = StrmQtClient::reportSync(http, token, -1, false);
+        StrmQtClient::SyncAnswer answer = StrmQtClient::reportSync(http, token, "{\"v\":2,\"picture\":false}");
         QVERIFY(answer.ok);
         QVERIFY(answer.body.contains("\"delayMs\":120"));
-        answer = StrmQtClient::reportSync(http, token, 35.5, true);
-        QVERIFY(answer.ok);
-        QCOMPARE(m_Server->syncBodies(),
-                 (QStringList{"{\"picture\":false}", "{\"picture\":true,\"latencyMs\":35.5}"}));
+        QCOMPARE(m_Server->syncBodies(), QStringList{"{\"v\":2,\"picture\":false}"});
+        // No token, or one StrmQt does not know: 401, and no body.
+        answer = StrmQtClient::reportSync(http, QString(), "{\"v\":2}");
+        QVERIFY(!answer.ok);
+        QVERIFY(!answer.unknown);
+        QVERIFY(answer.body.isEmpty());
+        QCOMPARE(answer.status, 401);
         m_Server->noSync = true;
-        answer = StrmQtClient::reportSync(http, token, 35.5, true);
+        answer = StrmQtClient::reportSync(http, token, "{\"v\":2}");
         QVERIFY(answer.unknown);
+    }
+
+    void settingsAreReadAndChangedOnTheHost()
+    {
+        QString token = m_Server->pairDevice();
+        PinnedHttp http("127.0.0.1", m_Server->port(), fingerprint());
+        StrmQtClient::SyncAnswer answer = StrmQtClient::getSettings(http, token);
+        QVERIFY(answer.ok);
+        QVERIFY2(answer.body.contains("\"synced\":true"), answer.body.constData());
+        answer = StrmQtClient::postSettings(http, token, "{\"route\":\"hdmi\",\"offsetMs\":-20}");
+        QVERIFY(answer.ok);
+        QVERIFY2(answer.body.contains("\"hdmi\":-20"), answer.body.constData());
+        QCOMPARE(m_Server->settingsPosts(), QStringList{"{\"route\":\"hdmi\",\"offsetMs\":-20}"});
+        QCOMPARE(StrmQtClient::getSettings(http, QString()).status, 401);
+        m_Server->noSettings = true;
+        QVERIFY(StrmQtClient::getSettings(http, token).unknown);
     }
 };
 

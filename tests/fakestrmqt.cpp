@@ -1,4 +1,7 @@
 #include "fakestrmqt.h"
+#include "json.h"
+
+#include <QJsonObject>
 
 #include <QSslSocket>
 #include <QTcpServer>
@@ -235,6 +238,9 @@ QPair<int, QByteArray> FakeStrmQt::route(const Request& request)
     if (request.path == "/api/strmlight/sync" && !noSync) {
         return sync(request);
     }
+    if (request.path == "/api/strmlight/settings" && !noSettings) {
+        return settings(request);
+    }
     return {404, "{\"error\":\"Unknown endpoint\"}"};
 }
 
@@ -356,5 +362,71 @@ QPair<int, QByteArray> FakeStrmQt::sync(const Request& request)
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_SyncBodies.append(QString::fromUtf8(request.body));
+    if (syncFails) {
+        return {500, "{}"};
+    }
+    if (!m_SyncAnswer.isEmpty()) {
+        return {200, m_SyncAnswer};
+    }
     return {200, "{\"delayMs\":" + QByteArray::number(syncDelayMs.load()) + ",\"tvs\":2}"};
+}
+
+QByteArray FakeStrmQt::settingsJson()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    QByteArray offsets;
+    for (auto it = m_SettingsOffsets.constBegin(); it != m_SettingsOffsets.constEnd(); ++it) {
+        offsets += (offsets.isEmpty() ? "" : ",") + StrmQt::Json::quote(it.key()) + ":" + QByteArray::number(it.value());
+    }
+    return QByteArray("{\"synced\":") + (settingsSynced ? "true" : "false") + ",\"offsets\":{" + offsets
+           + "},\"migrated\":" + (settingsMigrated ? "true" : "false") + ",\"format\":\"auto\"}";
+}
+
+QPair<int, QByteArray> FakeStrmQt::settings(const Request& request)
+{
+    if (request.method == "POST" && !isJson(request.headers)) {
+        return {415, "{\"error\":\"Expected application/json\"}"};
+    }
+    if (requirePin && !authorized(request)) {
+        return {401, "{\"error\":\"Unauthorized\"}"};
+    }
+    if (request.method == "POST") {
+        QJsonObject body;
+        bool parsed = StrmQt::Json::parseObject(request.body, &body);
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            m_SettingsPosts.append(QString::fromUtf8(request.body));
+            if (settingsFails) {
+                return {500, "{}"};
+            }
+            if (parsed) {
+                if (body.value("synced").isBool()) {
+                    settingsSynced = body.value("synced").toBool();
+                }
+                QString route = body.value("route").toString();
+                if (!route.isEmpty() && body.value("offsetMs").isDouble()) {
+                    m_SettingsOffsets[route] = int(body.value("offsetMs").toDouble());
+                }
+                if (!route.isEmpty() && body.value("migrateOffsetMs").isDouble() && !settingsMigrated) {
+                    m_SettingsOffsets[route] = int(body.value("migrateOffsetMs").toDouble());
+                    settingsMigrated = true;
+                }
+            }
+        }
+    } else if (request.method != "GET") {
+        return {405, "{\"error\":\"Method not allowed\"}"};
+    }
+    return {200, settingsJson()};
+}
+
+void FakeStrmQt::setSyncAnswer(const QByteArray& answer)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SyncAnswer = answer;
+}
+
+QStringList FakeStrmQt::settingsPosts()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_SettingsPosts;
 }

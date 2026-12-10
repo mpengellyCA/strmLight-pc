@@ -106,7 +106,7 @@ public:
         std::function<void(const QString& token, const QString& sunshineFingerprint)> onPaired;
     };
 
-    // What POST /api/strmlight/sync was answered.
+    // What /api/strmlight/sync or /api/strmlight/settings was answered.
     struct SyncAnswer
     {
         // The host does not know the request: a StrmQt from before it.
@@ -114,6 +114,8 @@ public:
         // The answer's body; empty unless it was a 200.
         QByteArray body;
         bool ok = false;
+        // The HTTP status; 0 when there was no answer.
+        int status = 0;
     };
 
     // A press older than this when its turn comes is dropped, not sent.
@@ -171,16 +173,16 @@ public:
     // `token` is empty when StrmQt asks for no pairing.
     static Vouch askSunshine(const QString& host, int port, const QString& certFingerprint, const QString& token);
 
-    // Tells StrmQt this screen's own latency while it streams (POST
-    // /api/strmlight/sync), over `http` on the calling thread (the thread
-    // that owns `http`). `latencyMs` is negative
-    // while it is not measured yet; `picture` says whether a picture has
-    // been decoded yet (until it has, StrmQt draws its screen again for it,
-    // since its KWin sends Sunshine a frame only when the screen changes).
-    static SyncAnswer reportSync(PinnedHttp& http, const QString& token, double latencyMs, bool picture);
+    // Tells StrmQt how this player is playing (POST /api/strmlight/sync; the
+    // v2 report is PlayTogether's), over `http` on the calling thread (the
+    // thread that owns `http`). Never throws.
+    static SyncAnswer reportSync(PinnedHttp& http, const QString& token, const QByteArray& reportJson);
 
-    // The request body of reportSync.
-    static QByteArray syncReport(double latencyMs, bool picture);
+    // This player's settings on the host (GET /api/strmlight/settings).
+    static SyncAnswer getSettings(PinnedHttp& http, const QString& token);
+    // Changes this player's settings on the host (POST
+    // /api/strmlight/settings); the body answered is the new settings.
+    static SyncAnswer postSettings(PinnedHttp& http, const QString& token, const QByteArray& json);
 
     // Test hooks, set before startPairing.
     void setPairIntervals(int pollMs, int lockoutMs);

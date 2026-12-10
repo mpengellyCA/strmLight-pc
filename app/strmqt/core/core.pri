@@ -11,6 +11,7 @@ SOURCES += \
     $$PWD/json.cpp \
     $$PWD/onecodepairing.cpp \
     $$PWD/pinnedhttp.cpp \
+    $$PWD/playtogether.cpp \
     $$PWD/prefs.cpp \
     $$PWD/serialexecutor.cpp \
     $$PWD/streampreset.cpp \
@@ -27,6 +28,7 @@ HEADERS += \
     $$PWD/json.h \
     $$PWD/onecodepairing.h \
     $$PWD/pinnedhttp.h \
+    $$PWD/playtogether.h \
     $$PWD/prefs.h \
     $$PWD/serialexecutor.h \
     $$PWD/streampairer.h \

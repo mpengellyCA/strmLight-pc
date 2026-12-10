@@ -465,37 +465,45 @@ Vouch StrmQtClient::askSunshine(const QString& host, int port, const QString& ce
     return vouch;
 }
 
-QByteArray StrmQtClient::syncReport(double latencyMs, bool picture)
-{
-    QByteArray report = QByteArray("{\"picture\":") + (picture ? "true" : "false");
-    if (latencyMs >= 0) {
-        report += ",\"latencyMs\":" + QByteArray::number(latencyMs, 'f', 1);
-    }
-    report += "}";
-    return report;
-}
+namespace {
 
-StrmQtClient::SyncAnswer StrmQtClient::reportSync(PinnedHttp& http, const QString& token, double latencyMs,
-                                                  bool picture)
+StrmQtClient::SyncAnswer exchange(PinnedHttp& http, const QString& token, const QByteArray& path,
+                                  const QByteArray* postBody)
 {
     HttpHeaders headers;
     if (!token.isEmpty()) {
         headers.append(qMakePair(QByteArray("Authorization"), QByteArray("Bearer " + token.toUtf8())));
     }
-    HttpResponse response = http.postJson("/api/strmlight/sync", syncReport(latencyMs, picture), headers, 1500);
-    SyncAnswer answer;
+    HttpResponse response = postBody ? http.postJson(path, *postBody, headers, 1500) : http.get(path, headers, 1500);
+    StrmQtClient::SyncAnswer answer;
     if (!response.ok()) {
         return answer;
     }
+    answer.status = response.status;
     if (response.status == 404) {
         answer.unknown = true;
-        return answer;
-    }
-    if (response.status == 200) {
+    } else if (response.status == 200) {
         answer.ok = true;
         answer.body = response.body;
     }
     return answer;
+}
+
+}
+
+StrmQtClient::SyncAnswer StrmQtClient::reportSync(PinnedHttp& http, const QString& token, const QByteArray& reportJson)
+{
+    return exchange(http, token, "/api/strmlight/sync", &reportJson);
+}
+
+StrmQtClient::SyncAnswer StrmQtClient::getSettings(PinnedHttp& http, const QString& token)
+{
+    return exchange(http, token, "/api/strmlight/settings", nullptr);
+}
+
+StrmQtClient::SyncAnswer StrmQtClient::postSettings(PinnedHttp& http, const QString& token, const QByteArray& json)
+{
+    return exchange(http, token, "/api/strmlight/settings", &json);
 }
 
 const char* StrmQtClient::name(State state)

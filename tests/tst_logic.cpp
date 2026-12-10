@@ -351,12 +351,6 @@ private slots:
         }
     }
 
-    void syncReports()
-    {
-        QCOMPARE(StrmQtClient::syncReport(-1, false), QByteArray("{\"picture\":false}"));
-        QCOMPARE(StrmQtClient::syncReport(42.24, true), QByteArray("{\"picture\":true,\"latencyMs\":42.2}"));
-    }
-
     // Prefs
 
     void prefsKeepThePairingAndTheTokenPrivate()

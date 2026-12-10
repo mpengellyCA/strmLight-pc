@@ -22,7 +22,8 @@
 // POSTs that must be JSON. StrmQt vouches for its Sunshine: the answer to
 // the right code names the Sunshine certificate's fingerprint, and so does
 // GET /api/strmlight/host for a paired token, with the stream's picture and
-// sound. POST /api/strmlight/sync answers the shared delay.
+// sound. POST /api/strmlight/sync answers the shared delay (v2: a scripted
+// answer), and /api/strmlight/settings keeps this device's settings.
 //
 // HTTP/1.1 with keep-alive and Content-Length framing only, like the real
 // server. Each connection is served on a thread of its own with blocking
@@ -66,6 +67,15 @@ public:
     // A StrmQt from before playing together: POST /api/strmlight/sync is 404.
     std::atomic<bool> noSync{false};
     std::atomic<int> syncDelayMs{120};
+    // The sync answer is a 500 (the host is there but not answering well).
+    std::atomic<bool> syncFails{false};
+    // A StrmQt from before the settings endpoint: /api/strmlight/settings is 404.
+    std::atomic<bool> noSettings{false};
+    // POST /api/strmlight/settings is a 500, and changes nothing.
+    std::atomic<bool> settingsFails{false};
+    // This device's settings on the host, as the settings endpoint keeps them.
+    std::atomic<bool> settingsSynced{true};
+    std::atomic<bool> settingsMigrated{false};
 
     std::atomic<int> requests{0};
     std::atomic<int> pairPosts{0};
@@ -75,11 +85,16 @@ public:
 
     void setSunshineFingerprint(const QString& fingerprint);
     void setStream(const QByteArray& stream);
+    // What POST /api/strmlight/sync answers; empty answers the delay in
+    // syncDelayMs, with two players.
+    void setSyncAnswer(const QByteArray& answer);
 
     QStringList actions();
     QStringList pairNames();
     QStringList pairBodies();
     QStringList syncBodies();
+    QStringList settingsPosts();
+    QByteArray settingsJson();
 
 private:
     struct Request
@@ -97,6 +112,7 @@ private:
     QPair<int, QByteArray> host(const Request& request);
     QPair<int, QByteArray> action(const Request& request);
     QPair<int, QByteArray> sync(const Request& request);
+    QPair<int, QByteArray> settings(const Request& request);
     bool authorized(const Request& request);
     QByteArray vouch();
 
@@ -116,4 +132,7 @@ private:
     QStringList m_PairNames;
     QStringList m_PairBodies;
     QStringList m_SyncBodies;
+    QByteArray m_SyncAnswer;
+    QStringList m_SettingsPosts;
+    QMap<QString, int> m_SettingsOffsets;
 };

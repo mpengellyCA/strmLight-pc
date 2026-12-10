@@ -7,6 +7,7 @@ int runLogicTests(int argc, char** argv);
 int runClientTests(int argc, char** argv);
 int runOneCodeTests(int argc, char** argv);
 int runSyncTests(int argc, char** argv);
+int runPlayTogetherTests(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -17,5 +18,6 @@ int main(int argc, char** argv)
     failed += runClientTests(argc, argv) != 0;
     failed += runOneCodeTests(argc, argv) != 0;
     failed += runSyncTests(argc, argv) != 0;
+    failed += runPlayTogetherTests(argc, argv) != 0;
     return failed;
 }

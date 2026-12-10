@@ -1,0 +1,227 @@
+#pragma once
+
+#include "delaymove.h"
+#include "glideplan.h"
+#include "serialexecutor.h"
+#include "synctunables.h"
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QMap>
+#include <QMutex>
+#include <QString>
+#include <QStringList>
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <optional>
+
+namespace StrmQt {
+
+class PinnedHttp;
+
+// This player's part in playing together with the other players streaming
+// from the same StrmQt host: about once a second it tells the host how late
+// it typically is (p50/p95), its route and counters (Report), and is told the
+// delay to play behind the host as a scheduled DelayMove, the same for every
+// player; hold(0) when it is the only one. Its settings (counts or not, sound
+// offset per route) live on the host.
+//
+// A host from before this answers 404, and is not asked again. A host that
+// does not answer keeps the move it gave for kKeepMs, then hold(0): D(t) is
+// one function of host time, so the move it gave holds through a short
+// silence, where dropping to 0 would jump and leave a gap when the answers
+// come back.
+//
+// Every request goes out on the reporter's own thread, over one pinned
+// connection. The getters are safe from any thread.
+//
+// A port of PlayTogether.java in StrmLight for Android.
+class PlayTogether
+{
+public:
+    static constexpr int kReportMs = 1000;
+    // How often it reports until it has a picture, so the host draws its
+    // screen again soon.
+    static constexpr int kNoPictureReportMs = 250;
+    static constexpr qint64 kKeepMs = 30'000;
+
+    // What this player reports each time (the v2 report); negative numbers
+    // are not measured, except errorMs, which is signed (negative is early)
+    // and NaN when not measured.
+    struct Report
+    {
+        double p50Ms = -1;
+        double p95Ms = -1;
+        double jitterMs = -1;
+        QString route;
+        double errorMs = 0;
+        qint64 late = 0;
+        qint64 underruns = 0;
+        double asSoonMs = -1;
+        bool held = false;
+    };
+
+    // This player's settings on the host.
+    struct Settings
+    {
+        bool synced = true;
+        QMap<QString, int> offsets;
+        bool migrated = false;
+        // The sound format on the host: auto, flac, opus, pcm, ac3 or eac3.
+        QString format = "auto";
+        // The families the host offers now; unset when it says none, as an
+        // older host.
+        std::optional<QStringList> formats;
+        // Whether to pass the film's own track through.
+        bool passthrough = false;
+        // What the host can pass through now; unset when it says none.
+        std::optional<QStringList> passthroughCodecs;
+        // When each route's offset was calibrated (ISO 8601).
+        QMap<QString, QString> calibratedAt;
+
+        // Tolerant: what makes no sense reads as its default.
+        static Settings fromJson(const QJsonObject& json);
+    };
+
+    // The host's answer to a report.
+    struct Answer
+    {
+        DelayMove move = DelayMove::hold(0);
+        // The move in force before move.atHostNs; unset when the answer
+        // carried none.
+        std::optional<DelayMove> prev;
+        int tvs = 0;
+        bool synced = true;
+        bool playing = false;
+        SyncTunables tunables;
+        // Unset when the answer carried none.
+        std::optional<Settings> settings;
+    };
+
+    // `localOffsetMs` is the sound offset set on this device before the host
+    // kept it; `clockNs` the local monotonic clock (nowNs). Nothing is sent
+    // until start(), or tick() in a test.
+    PlayTogether(QString host, int port, QString certFingerprint, QString token, std::function<int()> localOffsetMs,
+                 std::function<qint64()> clockNs);
+    ~PlayTogether(); // stops
+
+    PlayTogether(const PlayTogether&) = delete;
+    PlayTogether& operator=(const PlayTogether&) = delete;
+
+    // Reports every kNoPictureReportMs until setPicture(), then every kReportMs.
+    void start();
+    // Stops reporting; waits for a request in flight. Nothing is sent afterwards.
+    void stop();
+
+    // The host's answer; unset when it is not one (so it is ignored),
+    // including a delay over 1500 ms or a move that cannot be read.
+    static std::optional<Answer> answer(const QByteArray& body);
+
+    // One report and its answer, on the reporter's thread (waiting for it).
+    // False when this host does not know playing together, so there is
+    // nothing more to do.
+    bool tick();
+    // Posts settings and takes the host's new settings as the truth, on the
+    // reporter's thread (waiting for it).
+    bool postNow(const QByteArray& json);
+
+    // The v2 report as JSON.
+    QByteArray reportJson() const;
+
+    // This player's own path, host to speaker, as the audio renderer measures it.
+    void setLatencyMs(double latency);
+    // This player's own video path, host to screen; logged only.
+    void setVideoLatencyMs(double latency);
+    // What the next report says; the scheduler sets it about once a second.
+    void setReport(const Report& report);
+    // The host says this player counts toward the shared delay.
+    bool synced() const;
+    // The sound offset for an output route: the host's once it has answered,
+    // the local preference until then.
+    int offsetMsFor(const QString& route) const;
+    // When each route's offset was calibrated, as the host last said.
+    QMap<QString, QString> calibratedAt() const;
+    // Whether the host has told this player its settings yet.
+    bool hasSettings() const;
+    // The output route this player last reported; "other" before its first report.
+    QString route() const;
+    // Switches counting on or off, on the host.
+    void setSyncedByUser(bool on);
+    // Sets the sound offset for one route, on the host.
+    void setOffsetByUser(const QString& route, int ms);
+    // How far off its due time the audio plays, for the overlay; positive is late.
+    void setErrorNs(qint64 error);
+    // This player has decoded its first picture: the host need not draw its
+    // screen again for it.
+    void setPicture();
+    // Whether the host has answered yet, so that a delay of 0 is its.
+    bool answered() const;
+    // Whether this player is held while it joins; the audio renderer's.
+    void setHeld(bool hold);
+    bool holding() const;
+
+    // The host's current move; hold(0) when there is none, this player is
+    // unsynced, or the host is old.
+    DelayMove move() const;
+    // The move in force before move()'s atHostNs; unset when there is none.
+    std::optional<DelayMove> prevMove() const;
+    // The delay the host is moving every player to, in ms.
+    int delayMs() const;
+    SyncTunables tunables() const;
+
+    // A move the host sent in-band with its own sound, which reaches the
+    // player sooner than the next sync answer. Taken only when it is not
+    // older than the move held and differs from it; whether it was.
+    bool setMoveFromStream(const std::optional<DelayMove>& next, const std::optional<DelayMove>& before);
+
+    // The plan the audio writer follows, for the picture to follow too.
+    std::shared_ptr<const GlidePlan> plan() const;
+    void setPlan(std::shared_ptr<const GlidePlan> plan);
+    // A writer that stopped clears its plan `mine`, only while it is still
+    // the one set.
+    void clearPlan(const std::shared_ptr<const GlidePlan>& mine);
+
+    // One line for the performance overlay.
+    QString describe() const;
+
+private:
+    bool tickHere();
+    bool postHere(const QByteArray& json);
+    void migrateOnce(const Settings& settings);
+    void postLater(const QByteArray& json);
+    void scheduleNext();
+    QString currentRoute() const; // with m_Lock held
+    bool onReporter(const std::function<bool()>& work);
+
+    const QString m_Token;
+    const std::function<int()> m_LocalOffsetMs;
+    const std::function<qint64()> m_ClockNs;
+
+    SerialExecutor m_Executor;
+    // Created here, used and destroyed on the executor's thread only.
+    std::unique_ptr<PinnedHttp> m_Http;
+    std::atomic<bool> m_Stopped{false};
+    std::atomic<bool> m_Started{false};
+
+    mutable QMutex m_Lock;
+    double m_LatencyMs = -1;
+    double m_VideoLatencyMs = -1;
+    DelayMove m_Move = DelayMove::hold(0);
+    std::optional<DelayMove> m_Prev;
+    std::shared_ptr<const GlidePlan> m_Plan;
+    SyncTunables m_Tunables;
+    std::optional<Settings> m_Settings;
+    std::optional<Report> m_Report;
+    int m_Tvs = 0;
+    bool m_Synced = true;
+    bool m_Playing = false;
+    qint64 m_ErrorNs = 0;
+    bool m_Held = false;
+    bool m_Picture = false;
+    bool m_MigrationSent = false;
+    qint64 m_AnsweredAtNs = 0;
+};
+
+}
