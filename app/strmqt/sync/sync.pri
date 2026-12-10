@@ -9,6 +9,7 @@ SOURCES += \
     $$PWD/glideplan.cpp \
     $$PWD/joingate.cpp \
     $$PWD/latencystats.cpp \
+    $$PWD/mediaschedule.cpp \
     $$PWD/planfloor.cpp \
     $$PWD/synctunables.cpp \
     $$PWD/timepacket.cpp
@@ -19,6 +20,7 @@ HEADERS += \
     $$PWD/glideplan.h \
     $$PWD/joingate.h \
     $$PWD/latencystats.h \
+    $$PWD/mediaschedule.h \
     $$PWD/monotonic.h \
     $$PWD/planfloor.h \
     $$PWD/synctunables.h \

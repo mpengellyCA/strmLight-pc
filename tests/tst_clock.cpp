@@ -13,36 +13,13 @@
 
 #include <cmath>
 
+#include "javarandom.h"
+
 using namespace StrmQt;
 
 namespace {
 
 constexpr qint64 MS = 1'000'000LL;
-
-// java.util.Random, so the exchanges are the Android tests' own.
-class JavaRandom
-{
-public:
-    explicit JavaRandom(qint64 seed) : m_Seed((quint64(seed) ^ 0x5DEECE66DULL) & kMask) {}
-
-    int nextInt(int bound) // bound a power of two, as the tests use
-    {
-        return int((qint64(bound) * qint64(next(31))) >> 31);
-    }
-
-    double nextDouble() { return double((qint64(next(26)) << 27) + next(27)) * 0x1.0p-53; }
-
-private:
-    static constexpr quint64 kMask = (1ULL << 48) - 1;
-
-    int next(int bits)
-    {
-        m_Seed = (m_Seed * 0x5DEECE66DULL + 0xBULL) & kMask;
-        return int(qint64(m_Seed) >> (48 - bits));
-    }
-
-    quint64 m_Seed;
-};
 
 qint64 jround(double x)
 {

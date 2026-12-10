@@ -31,4 +31,5 @@ RESOURCES += vectors/vectors.qrc
 HEADERS += \
     testcert.h \
     fakestrmqt.h \
+    javarandom.h \
     testutil.h

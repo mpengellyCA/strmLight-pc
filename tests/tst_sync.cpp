@@ -2,9 +2,11 @@
 #include "glideplan.h"
 #include "joingate.h"
 #include "latencystats.h"
+#include "mediaschedule.h"
 #include "planfloor.h"
 #include "synctunables.h"
 #include "timepacket.h"
+#include "javarandom.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -29,6 +31,33 @@ const std::optional<DelayMove> none;
 qint64 jround(double x)
 {
     return qint64(std::floor(x + 0.5));
+}
+
+// 5 ms packets sent from host time `base` on, each taking `fastest` plus up to `queue` to arrive.
+qint64 stream(MediaSchedule& schedule, qint64 base, qint64 offset, qint64 fastest, qint64 queue,
+              int packets, qint64 fromTs)
+{
+    JavaRandom random(3);
+    qint64 local = 0;
+    for (int i = 0; i < packets; i++) {
+        qint64 ts = fromTs + 5LL * i;
+        qint64 hostArrival = base + ts * MS + fastest + (random.nextInt(3) == 0 ? qint64(random.nextDouble() * queue) : 0);
+        local = hostArrival - offset;
+        schedule.arrived(ts * MS, hostArrival, local);
+    }
+    return local;
+}
+
+// 5 ms packets, each `late` after the fastest, but every 100th the fastest, so the base is known.
+qint64 steady(MediaSchedule& schedule, int from, int packets, qint64 late)
+{
+    qint64 local = 0;
+    for (int i = from; i < from + packets; i++) {
+        qint64 ts = 5LL * i * MS;
+        local = 1'000'000'000LL + ts + (i % 100 == 0 ? 0 : late);
+        schedule.arrived(ts, local + 50 * MS, local);
+    }
+    return local;
 }
 
 }
@@ -791,6 +820,167 @@ private slots:
         QCOMPARE(stats.percentileNs(41 * S, 0.0), 10 * MS);
         auto both = stats.percentilesNs(41 * S, {0.5, 0.95});
         QCOMPARE(both.size(), size_t(2));
+    }
+
+    // --- MediaSchedule ---
+
+    void theBaseIsFoundFromTheFastestArrivals()
+    {
+        MediaSchedule schedule;
+        qint64 base = 7'000'000'000LL;
+        QVERIFY(!schedule.baseNs(0));
+        qint64 now = stream(schedule, base, 123 * MS, 600'000, 8 * MS, 2000, 0);
+        std::optional<qint64> found = schedule.baseNs(now);
+        QVERIFY(found);
+        // The base and the fastest delivery, which every player has too.
+        NEAR("base", base + 600'000, *found, 50'000);
+        // And how late one can be.
+        NEAR("late", 8 * MS, schedule.lateNs(now), MS);
+    }
+
+    void reportsTypicalLateness()
+    {
+        MediaSchedule schedule;
+        QCOMPARE(schedule.latePercentileNs(0, 0.95), 0);
+        qint64 now = stream(schedule, 7'000'000'000LL, 123 * MS, 600'000, 8 * MS, 2000, 0);
+        // A third of packets queue by up to 8 ms evenly, so the median is on
+        // the fastest and p95 is the 85th percent of that: 6.8 ms.
+        NEAR("p50", 0, schedule.latePercentileNs(now, 0.50), MS);
+        NEAR("p95", 6'800'000, schedule.latePercentileNs(now, 0.95), MS);
+        std::vector<qint64> both = schedule.latePercentilesNs(now, {0.50, 0.95});
+        QCOMPARE(both[1], schedule.latePercentileNs(now, 0.95));
+    }
+
+    void aFastPacketDoesNotShiftOlderSamples()
+    {
+        MediaSchedule schedule;
+        qint64 now = steady(schedule, 1, 4000, 10 * MS);
+        qint64 before = schedule.latePercentileNs(now, 0.50);
+        NEAR("before", 10 * MS, before, MS);
+        qint64 ts = 5LL * 4001 * MS;
+        qint64 local = now + 5 * MS;
+        schedule.arrived(ts, local + 50 * MS - 18 * MS, local);
+        NEAR("after", before, schedule.latePercentileNs(local, 0.50), MS);
+    }
+
+    void aSpikeThroughMediaScheduleBarelyMovesP95()
+    {
+        MediaSchedule schedule;
+        qint64 now = steady(schedule, 1, 3000, 10 * MS);
+        for (int i = 3001; i < 3021; i++) {
+            qint64 ts = 5LL * i * MS;
+            now = 1'000'000'000LL + ts + 400 * MS;
+            schedule.arrived(ts, now + 50 * MS, now);
+        }
+        NEAR("p95", 10 * MS, schedule.latePercentileNs(now, 0.95), MS);
+    }
+
+    void howLateTheStartWasIsForgotten()
+    {
+        MediaSchedule schedule;
+        // The first packets queued while the stream started: 700 ms late.
+        for (int i = 0; i < 20; i++) {
+            schedule.arrived(5LL * i * MS, 700 * MS + 5LL * i * MS, 5LL * i * MS);
+        }
+        qint64 now = stream(schedule, 0, 0, MS, 0, 400, 100);
+        QCOMPARE(schedule.pastStart(now), false);
+        NEAR("start", 699 * MS, schedule.lateNs(now), 2 * MS);
+        // Once the window has moved past them, late is how late packets are.
+        now = stream(schedule, 0, 0, MS, 0, 2400, 100);
+        QCOMPARE(schedule.pastStart(now), true);
+        NEAR("later", 0, schedule.lateNs(now), MS);
+    }
+
+    void typicallyLateLeavesOutOneLateBurst()
+    {
+        MediaSchedule schedule;
+        qint64 now = stream(schedule, 0, 0, MS, 0, 2000, 0);
+        // One packet half a second late.
+        schedule.arrived(10'000 * MS, 10'500 * MS, now);
+        NEAR("late", 499 * MS, schedule.lateNs(now), MS);
+        NEAR("typical", 0, schedule.typicalLateNs(now), MS);
+    }
+
+    void theBaseIsKnownAfterALongStretchOnlyIfArrivalsKeptComing()
+    {
+        qint64 base = 7'000 * MS;
+        MediaSchedule fed;
+        qint64 end = stream(fed, base, 0, 3 * MS, 10 * MS, 12'000, 0); // a minute of 5 ms packets
+        QVERIFY(fed.baseNs(end));
+        QCOMPARE(*fed.baseNs(end), base + 3 * MS);
+
+        MediaSchedule unfed;
+        qint64 stopped = stream(unfed, base, 0, 3 * MS, 10 * MS, 200, 0);
+        QVERIFY(unfed.baseNs(stopped));
+        QVERIFY(!unfed.baseNs(stopped + 11'000 * MS));
+    }
+
+    void notEnoughArrivalsIsNoBase()
+    {
+        MediaSchedule schedule;
+        qint64 now = stream(schedule, 0, 0, MS, 0, MediaSchedule::kMinArrivals - 1, 0);
+        QVERIFY(!schedule.baseNs(now));
+        QCOMPARE(schedule.lateNs(now), 0);
+    }
+
+    void theBaseFollowsTheSoundCardsClock()
+    {
+        // Its clock 100 ppm slow against the host's: host time per ts grows.
+        MediaSchedule schedule;
+        qint64 local = 0;
+        for (int i = 0; i < 60 * 200; i++) {
+            qint64 ts = 5LL * i;
+            qint64 host = ts * MS + jround(double(ts * MS) * 1e-4) + MS;
+            local = host;
+            schedule.arrived(ts * MS, host, local);
+        }
+        // A minute in, 6 ms have built up; the window holds the last 10 s.
+        qint64 expected = jround(double(60'000 * MS) * 1e-4) + MS;
+        NEAR("base", expected, *schedule.baseNs(local), jround(double(10'000 * MS) * 1e-4) + 1);
+    }
+
+    void aSampleIsDueItsTimestampAndTheDelayAfterTheBase()
+    {
+        QCOMPARE(MediaSchedule::dueNs(1'000 * MS, 40, 0, 48000, 80), 1'000 * MS + (40 + 80) * MS);
+        // 240 frames into a packet at 48 kHz is 5 ms on.
+        QCOMPARE(MediaSchedule::dueNs(1'000 * MS, 40, 240, 48000, 80), 1'000 * MS + (40 + 80 + 5) * MS);
+    }
+
+    void aVideoTimestampIsNinetyKilohertz()
+    {
+        QCOMPARE(MediaSchedule::videoNs(90'000), 1'000'000'000LL);
+        // Past 32 bits, unwrapped by the caller.
+        QCOMPARE(MediaSchedule::videoNs((1LL << 32) + 90'000), ((1LL << 32) + 90'000) * 1'000'000LL / 90);
+    }
+
+    void smallErrorsGoAFrameAtATimeLargeOnesAtOnce()
+    {
+        QCOMPARE(MediaSchedule::correction(100'000, 48000), 0);
+        QCOMPARE(MediaSchedule::correction(-100'000, 48000), 0);
+        QCOMPARE(MediaSchedule::correction(2 * MS, 48000), 1);
+        QCOMPARE(MediaSchedule::correction(-2 * MS, 48000), -1);
+        // 20 ms late: skip 960 frames; 20 ms early: add as many.
+        QCOMPARE(MediaSchedule::correction(20 * MS, 48000), 960);
+        QCOMPARE(MediaSchedule::correction(-20 * MS, 48000), -960);
+    }
+
+    void theJumpThresholdIsTheHosts()
+    {
+        // jumpMs 40: 30 ms off is still a frame at a time.
+        QCOMPARE(MediaSchedule::correction(30 * MS, 48000, 40 * MS), 1);
+        QCOMPARE(MediaSchedule::correction(-30 * MS, 48000, 40 * MS), -1);
+        QCOMPARE(MediaSchedule::correction(40 * MS, 48000, 40 * MS), 1920);
+        // jumpMs 0 does not make every wobble a jump.
+        QCOMPARE(MediaSchedule::correction(MS + MS / 2, 48000, 0), 1);
+        QCOMPARE(MediaSchedule::correction(MS / 2, 48000, 0), 0);
+    }
+
+    void theScheduleTakesANewReportWindow()
+    {
+        MediaSchedule schedule(30);
+        QCOMPARE(schedule.reportWindowS(), 30);
+        schedule.setReportWindowS(120);
+        QCOMPARE(schedule.reportWindowS(), 120);
     }
 };
 
