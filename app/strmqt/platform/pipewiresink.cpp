@@ -1,6 +1,7 @@
 #include "pipewiresink.h"
 
 #include "monotonic.h"
+#include "pipewireroute.h"
 #include "presentedtime.h"
 
 #include <pipewire/pipewire.h>
@@ -63,6 +64,7 @@ PipeWireSink::~PipeWireSink()
     if (m_Loop) {
         pw_thread_loop_stop(m_Loop);
     }
+    m_RouteWatch.reset();
     if (m_Stream) {
         pw_stream_destroy(m_Stream);
     }
@@ -84,6 +86,9 @@ void PipeWireSink::onStateChangedThunk(void* data, int, int state, const char* e
     case PW_STREAM_STATE_STREAMING:
     case PW_STREAM_STATE_PAUSED:
         self->m_Connected = true;
+        if (self->m_RouteWatch) {
+            self->m_RouteWatch->update(); // its node id is known now
+        }
         break;
     case PW_STREAM_STATE_ERROR:
         qWarning() << "StrmQt audio: PipeWire stream error:" << (error ? error : "");
@@ -145,6 +150,10 @@ bool PipeWireSink::open()
                                 pw_stream_flags(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS
                                                 | PW_STREAM_FLAG_RT_PROCESS),
                                 params, 1);
+    // pw_stream_new_simple's core exists once the stream is connected.
+    if (res >= 0 && pw_stream_get_core(m_Stream)) {
+        m_RouteWatch = std::make_unique<PipeWireRouteWatch>(pw_stream_get_core(m_Stream), m_Stream);
+    }
     pw_thread_loop_unlock(m_Loop);
     if (res < 0) {
         qWarning() << "StrmQt audio: PipeWire refused the stream:" << res;
@@ -273,10 +282,9 @@ bool PipeWireSink::timestamp(qint64& framePosition, qint64& heardNs)
 
 QString PipeWireSink::route()
 {
-    // Which device the graph routes this stream to is not asked yet: the
-    // host's offset for "other" applies. PipeWire's delay already includes
-    // the device's own (Bluetooth's codec delay too).
-    return QStringLiteral("other");
+    // PipeWire's delay already includes the device's own (Bluetooth's codec
+    // delay too); the route picks the host's offset for this kind of device.
+    return m_RouteWatch ? m_RouteWatch->route() : QStringLiteral("other");
 }
 
 }

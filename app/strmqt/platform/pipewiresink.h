@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 struct pw_stream;
@@ -11,6 +12,8 @@ struct pw_thread_loop;
 struct spa_hook;
 
 namespace StrmQt {
+
+class PipeWireRouteWatch;
 
 // A PresentedAudioSink on PipeWire: float32 sound into a stream of its own,
 // which says, every graph cycle, when the next frame it is given will be heard
@@ -40,6 +43,8 @@ public:
     bool timestamp(qint64& framePosition, qint64& heardNs) override;
     int underruns() override { return m_Underruns.load(); }
     void setMuted(bool muted) override { m_Muted = muted; }
+    // The kind of device the stream is linked to (RouteOffset::routeOf), from
+    // the graph: "other" until it is linked.
     QString route() override;
 
     // PipeWire's callbacks, on its thread.
@@ -55,6 +60,7 @@ private:
     pw_thread_loop* m_Loop = nullptr;
     pw_stream* m_Stream = nullptr;
     spa_hook* m_Listener = nullptr;
+    std::unique_ptr<PipeWireRouteWatch> m_RouteWatch;
 
     // A single-writer, single-reader ring: the writer's thread fills it,
     // PipeWire's takes from it.

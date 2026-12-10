@@ -33,6 +33,7 @@ SOURCES += \
     ../testcert.cpp \
     ../fakestrmqt.cpp \
     $$APP/strmqt/platform/pipewiresink.cpp \
+    $$APP/strmqt/platform/pipewireroute.cpp \
     $$APP/streaming/audio/renderers/syncedaudio.cpp \
     $$APP/streaming/video/syncvideo.cpp
 
@@ -42,5 +43,6 @@ HEADERS += \
     ../testcert.h \
     ../fakestrmqt.h \
     $$APP/strmqt/platform/pipewiresink.h \
+    $$APP/strmqt/platform/pipewireroute.h \
     $$APP/streaming/audio/renderers/syncedaudio.h \
     $$APP/streaming/video/syncvideo.h

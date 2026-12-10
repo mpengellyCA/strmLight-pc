@@ -6,6 +6,9 @@
 #include <QStandardPaths>
 #include <QThread>
 
+#include <csignal>
+#include <sys/prctl.h>
+
 namespace {
 
 QTemporaryDir* s_Dir = nullptr;
@@ -41,6 +44,18 @@ context.objects = [
         args = { factory.name = support.node.driver node.name = Dummy-Driver priority.driver = 20000 } }
     { factory = adapter
         args = { factory.name = support.null-audio-sink node.name = strmlight-test-null
+                 media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true
+                 adapter.auto-port-config = { mode = dsp monitor = false control = false position = preserve } } }
+    { factory = adapter
+        args = { factory.name = support.null-audio-sink node.name = alsa_output.strmlight-test.hdmi-stereo
+                 media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true
+                 adapter.auto-port-config = { mode = dsp monitor = false control = false position = preserve } } }
+    { factory = adapter
+        args = { factory.name = support.null-audio-sink node.name = strmlight-test-bt device.bus = bluetooth
+                 media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true
+                 adapter.auto-port-config = { mode = dsp monitor = false control = false position = preserve } } }
+    { factory = adapter
+        args = { factory.name = support.null-audio-sink node.name = strmlight-test-speaker device.form-factor = internal
                  media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true
                  adapter.auto-port-config = { mode = dsp monitor = false control = false position = preserve } } }
 ]
@@ -124,8 +139,11 @@ bool PrivatePipeWire::start(QString* why)
     QFile::remove(socket + ".lock");
     QFile::remove(socket + "-manager");
     QFile::remove(socket + "-manager.lock");
-    m_Daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
-    m_Daemon.setStandardOutputFile(QProcess::nullDevice());
+    // Its log goes to a file, never this process's output (a pipe it held
+    // would keep a reader waiting), and it dies with this process.
+    m_Daemon.setStandardOutputFile(s_Dir->path() + "/pipewire.log", QIODevice::Append);
+    m_Daemon.setStandardErrorFile(s_Dir->path() + "/pipewire.log", QIODevice::Append);
+    m_Daemon.setChildProcessModifier([]() { ::prctl(PR_SET_PDEATHSIG, SIGTERM); });
     m_Daemon.start("pipewire", {"-c", "strmlight-test.conf"});
     if (!m_Daemon.waitForStarted(3000)) {
         *why = "pipewire did not start: " + m_Daemon.errorString();
@@ -155,14 +173,24 @@ void PrivatePipeWire::stop()
     }
 }
 
-bool PrivatePipeWire::link(const QString& node, int timeoutMs)
+bool PrivatePipeWire::link(const QString& node, int timeoutMs, const QString& sink)
+{
+    return pwLink(node, sink, {}, timeoutMs);
+}
+
+bool PrivatePipeWire::unlink(const QString& node, const QString& sink)
+{
+    return pwLink(node, sink, {"-d"}, 2000);
+}
+
+bool PrivatePipeWire::pwLink(const QString& node, const QString& sink, const QStringList& flags, int timeoutMs)
 {
     QElapsedTimer t;
     t.start();
     for (const char* ch : {"FL", "FR"}) {
         for (;;) {
             QProcess p;
-            p.start("pw-link", {node + ":output_" + ch, QString("strmlight-test-null:playback_") + ch});
+            p.start("pw-link", flags + QStringList{node + ":output_" + ch, sink + ":playback_" + ch});
             p.waitForFinished(2000);
             if (p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) {
                 break;

@@ -171,6 +171,30 @@ private slots:
         }
     }
 
+    void itsRouteIsTheDeviceItIsLinkedTo()
+    {
+        auto sink = std::make_unique<PipeWireSink>(RATE, CH, PACKET);
+        QVERIFY(sink->open());
+        QCOMPARE(sink->route(), QString("other")); // linked to nothing yet
+        struct
+        {
+            const char* sink;
+            const char* route;
+        } cases[] = {{"alsa_output.strmlight-test.hdmi-stereo", "hdmi"},
+                     {"strmlight-test-bt", "bt"},
+                     {"strmlight-test-speaker", "speaker"},
+                     {"strmlight-test-null", "other"}};
+        QString linked;
+        for (auto c : cases) {
+            if (!linked.isEmpty()) {
+                QVERIFY(m_PipeWire->unlink("StrmLight", linked));
+            }
+            QVERIFY2(m_PipeWire->link("StrmLight", 3000, c.sink), c.sink);
+            linked = c.sink;
+            QTRY_COMPARE_WITH_TIMEOUT(sink->route(), QString(c.route), 2000);
+        }
+    }
+
     void aSinkStoppedWhilePlayingIsFreedPromptly()
     {
         auto sink = openLinked();

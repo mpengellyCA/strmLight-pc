@@ -463,10 +463,12 @@ pipewire {
     DEFINES += HAVE_PIPEWIRE
     SOURCES += \
         streaming/audio/renderers/syncedaudio.cpp \
-        strmqt/platform/pipewiresink.cpp
+        strmqt/platform/pipewiresink.cpp \
+        strmqt/platform/pipewireroute.cpp
     HEADERS += \
         streaming/audio/renderers/syncedaudio.h \
-        strmqt/platform/pipewiresink.h
+        strmqt/platform/pipewiresink.h \
+        strmqt/platform/pipewireroute.h
 }
 wayland {
     message(Wayland extensions enabled)
