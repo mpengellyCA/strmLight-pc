@@ -882,6 +882,12 @@ void StrmLightController::startStream(const NvApp& app)
     StreamingPreferences::get()->quitAppAfter = false;
     auto* session = new Session(m_Computer.get(), launch, StreamingPreferences::get());
     QQmlEngine::setObjectOwnership(session, QQmlEngine::JavaScriptOwnership);
+    // Session keeps a raw pointer to the computer, and pairing again may
+    // replace m_Computer while the old session is still being torn down (it
+    // is freed by QML's garbage collector). The connection holds a reference
+    // until the session is destroyed.
+    std::shared_ptr<NvComputer> computer = m_Computer;
+    QObject::connect(session, &QObject::destroyed, [computer]() {});
     m_StreamWasUp = false;
     setScreen(QStringLiteral("streaming"), tr("Starting the stream from %1…").arg(hostLabel()));
     emit launchStream(session, app.name);
