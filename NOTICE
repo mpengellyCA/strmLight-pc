@@ -40,13 +40,18 @@ source (https://github.com/mpengellyCA/strmQt-linux):
   uses it.
 - app/strmqt/res/symbol.svg: StrmQt's aperture symbol (assets/brand).
 
-Fonts bundled unmodified in app/strmqt/res/fonts, each under the SIL Open
-Font License, Version 1.1, whose full text is beside it:
+Fonts bundled in app/strmqt/res/fonts, each under the SIL Open Font
+License, Version 1.1, whose full text is beside it. Archivo and Public Sans
+are static instances cut from StrmQt's variable fonts with fontTools'
+varLib.instancer (Qt before 6.7 cannot pick a weight from a variable font);
+neither has a Reserved Font Name. IBM Plex Mono is unmodified.
 
-- Archivo (Archivo.ttf), Copyright 2020 The Archivo Project Authors.
+- Archivo (Archivo-SemiBold.ttf, Archivo-Bold.ttf; wght 600 and 700 at
+  wdth 100), Copyright 2020 The Archivo Project Authors.
   Licence: OFL-Archivo.txt.
-- Public Sans (PublicSans.ttf), Copyright 2015 The Public Sans Project
-  Authors. Licence: OFL-PublicSans.txt.
+- Public Sans (PublicSans-Regular.ttf, -Medium, -SemiBold, -Bold; wght 400,
+  500, 600, 700), Copyright 2015 The Public Sans Project Authors.
+  Licence: OFL-PublicSans.txt.
 - IBM Plex Mono (IBMPlexMono-Regular.ttf, IBMPlexMono-Medium.ttf,
   IBMPlexMono-SemiBold.ttf), Copyright 2017 IBM Corp., Reserved Font Name
   "Plex". Licence: OFL-IBMPlexMono.txt.

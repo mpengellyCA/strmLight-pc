@@ -163,7 +163,7 @@ ApplicationWindow {
         interval: 5 * 60000
         onTriggered: {
             if (!active && pollingActive) {
-                ComputerManager.stopPollingAsync()
+                // StrmQt fork: no host list to poll.
                 pollingActive = false
             }
         }
@@ -176,7 +176,7 @@ ApplicationWindow {
             inactivityTimer.stop()
 
             if (pollingActive) {
-                ComputerManager.stopPollingAsync()
+                // StrmQt fork: no host list to poll.
                 pollingActive = false
             }
         }
@@ -186,7 +186,7 @@ ApplicationWindow {
 
             // Restart polling if it was stopped
             if (!pollingActive) {
-                ComputerManager.startPolling()
+                // StrmQt fork: no host list to poll; StrmLight watches its one StrmQt itself.
                 pollingActive = true
             }
         }
@@ -202,7 +202,7 @@ ApplicationWindow {
 
             // Restart polling if it was stopped
             if (!pollingActive) {
-                ComputerManager.startPolling()
+                // StrmQt fork: no host list to poll; StrmLight watches its one StrmQt itself.
                 pollingActive = true
             }
         }

@@ -106,6 +106,10 @@ public:
     Q_INVOKABLE void interrupt();
     Q_PROPERTY(QStringList launchWarnings MEMBER m_LaunchWarnings NOTIFY launchWarningsChanged);
 
+    // StrmQt fork: why the stream ended, for StrmLight's launcher: 0 the
+    // user left (or it never started), 1 the host ended it, 2 it failed.
+    Q_INVOKABLE int strmqtEndReason() const { return m_StrmQtEndReason; }
+
     static
     void getDecoderInfo(SDL_Window* window,
                         bool& isHardwareAccelerated, bool& isFullScreenOnly,
@@ -264,6 +268,7 @@ private:
     int m_FlushingWindowEventsRef;
     QStringList m_LaunchWarnings;
     bool m_ShouldExit;
+    int m_StrmQtEndReason = 0; // StrmQt fork
 
     bool m_AsyncConnectionSuccess;
     int m_PortTestResults;
