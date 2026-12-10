@@ -6,6 +6,7 @@ int runDiscoveryTests(int argc, char** argv);
 int runLogicTests(int argc, char** argv);
 int runClientTests(int argc, char** argv);
 int runOneCodeTests(int argc, char** argv);
+int runSyncTests(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -15,5 +16,6 @@ int main(int argc, char** argv)
     failed += runLogicTests(argc, argv) != 0;
     failed += runClientTests(argc, argv) != 0;
     failed += runOneCodeTests(argc, argv) != 0;
+    failed += runSyncTests(argc, argv) != 0;
     return failed;
 }

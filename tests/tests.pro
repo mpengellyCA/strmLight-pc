@@ -12,6 +12,7 @@ CONFIG += link_pkgconfig
 PKGCONFIG += openssl
 
 include(../app/strmqt/core/core.pri)
+include(../app/strmqt/sync/sync.pri)
 
 SOURCES += \
     main.cpp \
@@ -20,7 +21,8 @@ SOURCES += \
     tst_discovery.cpp \
     tst_logic.cpp \
     tst_client.cpp \
-    tst_onecode.cpp
+    tst_onecode.cpp \
+    tst_sync.cpp
 
 HEADERS += \
     testcert.h \
