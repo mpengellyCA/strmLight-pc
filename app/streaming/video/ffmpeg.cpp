@@ -2,6 +2,9 @@
 #include "ffmpeg.h"
 #include "utils.h"
 #include "streaming/session.h"
+// StrmQt fork: the picture held to Play together's D.
+#include "syncvideo.h"
+#include "syncsession.h"
 
 #include <h264_stream.h>
 
@@ -1850,10 +1853,21 @@ int FFmpegVideoDecoder::decoderThreadProcThunk(void *context)
 
 void FFmpegVideoDecoder::decoderThreadProc()
 {
+    // StrmQt fork: with Play together, frames come from the session's queue,
+    // which holds them to D (and outlives this decoder).
+    std::shared_ptr<SyncVideoQueue> sync = SyncVideoQueue::forActiveSession();
+
     while (!SDL_AtomicGet(&m_DecoderThreadShouldQuit)) {
         if (m_FramesIn == m_FramesOut) {
             VIDEO_FRAME_HANDLE handle;
             PDECODE_UNIT du;
+
+            if (sync) {
+                if (sync->wait(&du)) {
+                    sync->complete(submitDecodeUnit(du));
+                }
+                continue;
+            }
 
             // Waiting for input. All output frames have been received.
             // Block until we receive a new frame from the host.
@@ -2038,6 +2052,16 @@ void FFmpegVideoDecoder::decoderThreadProc()
 
                     m_ActiveWndVideoStats.decodedFrames++;
 
+                    if (sync) {
+                        // StrmQt fork: shown when it is due, D after capture.
+                        sync->waitToShow(frame->pts, &m_DecoderThreadShouldQuit);
+                        if (m_FramesOut == 1) {
+                            if (std::shared_ptr<StrmQt::SyncSession> session = StrmQt::SyncSession::active()) {
+                                session->picture();
+                            }
+                        }
+                    }
+
                     // Queue the frame for rendering (or render now if pacer is disabled)
                     m_Pacer->submitFrame(frame);
                 }
@@ -2047,7 +2071,15 @@ void FFmpegVideoDecoder::decoderThreadProc()
 
                     // No output data, so let's try to submit more input data,
                     // while we're waiting for this to frame to come back.
-                    if (LiPollNextVideoFrame(&handle, &du)) {
+                    if (sync) {
+                        if (sync->poll(&du)) {
+                            sync->complete(submitDecodeUnit(du));
+                        }
+                        else {
+                            SDL_Delay(2);
+                        }
+                    }
+                    else if (LiPollNextVideoFrame(&handle, &du)) {
                         // FIXME: Handle EAGAIN on avcodec_send_packet() properly?
                         LiCompleteVideoFrame(handle, submitDecodeUnit(du));
                     }

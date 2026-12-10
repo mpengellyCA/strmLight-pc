@@ -20,6 +20,7 @@ SOURCES += \
     $$PWD/strmqtclient.cpp \
     $$PWD/sunshinevouch.cpp \
     $$PWD/syncsession.cpp \
+    $$PWD/videohold.cpp \
     $$PWD/timeresponder.cpp
 
 HEADERS += \
@@ -42,4 +43,5 @@ HEADERS += \
     $$PWD/strmqtclient.h \
     $$PWD/sunshinevouch.h \
     $$PWD/syncsession.h \
-    $$PWD/timeresponder.h
+    $$PWD/timeresponder.h \
+    $$PWD/videohold.h

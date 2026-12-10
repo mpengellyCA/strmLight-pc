@@ -2,8 +2,11 @@
 
 #include "audioscheduler.h"
 #include "clockestimate.h"
+#include "videohold.h"
 
 #include <QString>
+
+#include <vector>
 
 #include <functional>
 #include <memory>
@@ -55,6 +58,12 @@ public:
     // rebuilt mid-stream plays on at D.
     std::shared_ptr<AudioScheduler> audioFor(int rate, int channels, int samplesPerFrame);
 
+    // When each frame of the picture is shown: the same D as the sound.
+    std::shared_ptr<VideoHold> video() const { return m_Video; }
+    // Called first thing in stop(), on that thread: for what the stream's
+    // code keeps beside the session (its video queue).
+    void onStop(std::function<void()> stopping);
+
     PlayTogether* together() const { return m_Together.get(); }
     std::optional<ClockEstimate::Result> hostClock() const { return m_HostClockFn(); }
     // The stream's first picture is up (once; later calls do nothing).
@@ -68,6 +77,8 @@ private:
     std::function<qint64()> m_ClockNs;
     std::unique_ptr<HostClock> m_HostClock;
     std::unique_ptr<TimeResponder> m_Responder;
+    std::shared_ptr<VideoHold> m_Video;
+    std::vector<std::function<void()>> m_OnStop;
 
     mutable std::mutex m_Lock;
     std::shared_ptr<AudioScheduler> m_Audio;

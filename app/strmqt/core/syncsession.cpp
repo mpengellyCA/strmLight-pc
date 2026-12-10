@@ -42,6 +42,13 @@ SyncSession::SyncSession(std::shared_ptr<PlayTogether> together, AudioScheduler:
                          std::function<qint64()> clockNs)
     : m_Together(std::move(together)), m_HostClockFn(std::move(hostClock)), m_ClockNs(std::move(clockNs))
 {
+    m_Video = std::make_shared<VideoHold>(m_Together.get(), m_HostClockFn);
+}
+
+void SyncSession::onStop(std::function<void()> stopping)
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    m_OnStop.push_back(std::move(stopping));
 }
 
 SyncSession::~SyncSession()
@@ -85,6 +92,7 @@ bool SyncSession::start()
 void SyncSession::stop()
 {
     std::shared_ptr<AudioScheduler> audio;
+    std::vector<std::function<void()>> onStop;
     {
         std::lock_guard<std::mutex> lock(m_Lock);
         if (m_Stopped) {
@@ -92,6 +100,10 @@ void SyncSession::stop()
         }
         m_Stopped = true;
         audio = std::move(m_Audio);
+        onStop.swap(m_OnStop);
+    }
+    for (const std::function<void()>& stopping : onStop) {
+        stopping();
     }
     {
         // Not active any more, unless another session has started since

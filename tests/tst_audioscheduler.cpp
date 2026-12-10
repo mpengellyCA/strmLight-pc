@@ -7,6 +7,7 @@
 #include "presentedtime.h"
 #include "prefs.h"
 #include "syncsession.h"
+#include "videohold.h"
 #include "testutil.h"
 
 #include <QJsonDocument>
@@ -21,6 +22,10 @@
 #include <memory>
 
 using namespace StrmQt;
+
+#define NEAR(actual, expected, delta) \
+    QVERIFY2(std::abs(double(actual) - double(expected)) <= (delta), \
+             qPrintable(QString("expected %1, got %2").arg(double(expected), 0, 'f', 0).arg(double(actual), 0, 'f', 0)))
 
 namespace {
 
@@ -509,6 +514,73 @@ private slots:
         session.picture();
         session.picture();
         QVERIFY(together->reportJson().contains("\"picture\":true"));
+    }
+
+    // --- VideoHold ---
+
+    VideoHold::HostClockFn fakeClock() const
+    {
+        const qint64 h = H;
+        return [h]() {
+            ClockEstimate::Result r;
+            r.offsetNs = h;
+            r.samples = 20;
+            return std::optional<ClockEstimate::Result>(r);
+        };
+    }
+
+    void aFrameIsDueAtCapturePlusD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        QVERIFY(m_Together->plan() && m_Together->plan()->scheduled);
+        VideoHold hold(m_Together.get(), fakeClock());
+        // 60 fps from a 90 kHz clock that began 2 s before the host's base:
+        // each frame 3 ms on its way, every 7th 4 ms more.
+        const qint64 videoBase = kBaseHost - 2 * S;
+        qint64 now = 0;
+        std::vector<std::pair<qint64, qint64>> frames; // rtpNs, captured on the host
+        for (int n = 0; n < 240; n++) {
+            uint32_t rtp = uint32_t(qint64(n) * 1500);
+            qint64 captured = videoBase + qint64(n) * 1500 * S / 90'000;
+            now = captured - H + 3 * MS + (n % 7 == 3 ? 4 * MS : 0);
+            frames.push_back({hold.arrived(rtp, n, now), captured});
+        }
+        for (auto [rtpNs, captured] : frames) {
+            std::optional<qint64> due = hold.dueNs(rtpNs, now);
+            QVERIFY(due);
+            // Its capture (and the fastest delivery, as the sound's) plus D, on this clock.
+            NEAR(*due, captured + 3 * MS + 300 * MS - H, 1000);
+        }
+    }
+
+    void withNoPlanFramesGoAtOnce()
+    {
+        VideoHold hold(m_Together.get(), fakeClock());
+        for (int n = 0; n < 120; n++) {
+            hold.arrived(uint32_t(n * 1500), n, S + n * 16 * MS);
+        }
+        QVERIFY(!hold.dueNs(MediaSchedule::videoNs(1500), 3 * S));
+        // As soon as it can (no D): no plan at D either.
+        answer(answerFor(0, 0, 0));
+        runUntil(4 * S);
+        QVERIFY(!hold.dueNs(MediaSchedule::videoNs(1500), 3 * S));
+    }
+
+    void the90kTimestampUnwraps()
+    {
+        VideoHold hold(m_Together.get(), fakeClock());
+        qint64 before = hold.arrived(0xFFFFFF00u, 1, S);
+        qint64 after = hold.arrived(0x100u, 2, S + 16 * MS);
+        QCOMPARE(after - before, MediaSchedule::videoNs(0x200));
+        // A decoded frame's 32-bit stamp is placed nearest the last arrival.
+        QCOMPARE(hold.rtpNsNear(0xFFFFFF80u), before + MediaSchedule::videoNs(0x80));
+        QCOMPARE(hold.rtpNsNear(0x100u), after);
+    }
+
+    void theLeadIsAHundredMs()
+    {
+        QCOMPARE(VideoHold::releaseAtNs(5 * S), 5 * S - 100 * MS);
     }
 
     // --- PresentedTime ---

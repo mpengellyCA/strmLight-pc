@@ -1,0 +1,73 @@
+#pragma once
+
+#include "clockestimate.h"
+#include "mediaschedule.h"
+
+#include <QtGlobal>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <optional>
+
+namespace StrmQt {
+
+class PlayTogether;
+
+// When each frame of the picture is shown, for players playing together: D
+// after the host captured it, on the host's clock, by the same D as the
+// sound, so picture and sound keep the lip sync they had on the host. D is
+// the audio writer's GlidePlan (the group's line, floored at the sound's own
+// delay), taken at the frame's capture time, so the picture glides with the
+// sound. With no plan, or the sound not at D, every frame goes at once, as
+// upstream. Ported from the Android client's VideoHold.
+//
+// A frame's capture time is the stream's base (its own MediaSchedule, from
+// arrivals) plus its 90 kHz RTP timestamp, unwrapped past 32 bits.
+class VideoHold
+{
+public:
+    using HostClockFn = std::function<std::optional<ClockEstimate::Result>()>;
+
+    // A held frame goes to the decoder this long before it is due: decoding
+    // takes a few tens of ms.
+    static constexpr qint64 kLeadNs = 100'000'000LL;
+    // Allowed for decoding and showing, in the latency reported.
+    static constexpr qint64 kDecodeNs = 40'000'000LL;
+    // Four seconds of 60 fps: more than any D.
+    static constexpr int kQueue = 240;
+
+    // `together` gives the plan the sound plays by and takes the latency; it
+    // must outlive this.
+    VideoHold(PlayTogether* together, HostClockFn hostClock);
+
+    // A frame's first packet arrived at receivedNs (0: unknown), stamped
+    // rtp90k by the host: its RTP time in ns, unwrapped. Each frame number is
+    // counted once. On the thread that receives frames.
+    qint64 arrived(uint32_t rtp90k, int frameNumber, qint64 receivedNs);
+    // The unwrapped RTP time (ns) nearest the last arrival for a decoded
+    // frame's 32-bit timestamp.
+    qint64 rtpNsNear(uint32_t rtp90k) const;
+    // When to show what the host stamped rtpNs, on this clock; empty for as
+    // soon as it can.
+    std::optional<qint64> dueNs(qint64 rtpNs, qint64 nowNs) const;
+    // When a frame due at dueNs goes to the decoder.
+    static qint64 releaseAtNs(qint64 dueNs) { return dueNs - kLeadNs; }
+    // The picture's latency, for the host's status, once a second.
+    void report(qint64 nowNs);
+
+private:
+    PlayTogether* m_Together;
+    HostClockFn m_HostClock;
+    MediaSchedule m_Schedule;
+
+    mutable std::mutex m_Lock;
+    qint64 m_LastRtp = -1;
+    qint64 m_Wraps = 0;
+    std::atomic<qint64> m_LastUnwrapped{0};
+    int m_LastFrameNumber = -1;
+    qint64 m_ReportedAt = 0;
+};
+
+}
