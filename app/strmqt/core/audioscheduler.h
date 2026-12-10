@@ -1,0 +1,221 @@
+#pragma once
+
+#include "clockestimate.h"
+#include "glideplan.h"
+#include "joingate.h"
+#include "mediaschedule.h"
+#include "planfloor.h"
+#include "rebuildatd.h"
+#include "routeoffset.h"
+#include "synctunables.h"
+#include "timestretch.h"
+
+#include <QMutex>
+#include <QString>
+
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+namespace StrmQt {
+
+class PlayTogether;
+class PresentedAudioSink;
+
+// Plays Moonlight's sound at the delay D that the StrmQt host gives every
+// player (PlayTogether), so this computer is heard in step with the TVs; or,
+// with no D, as soon as it can. Ported from the Android client's audio
+// writer (AndroidAudioRenderer.Scheduler), for Moonlight's sound only: the
+// host's own sound (UDP 8340) comes in a later plan.
+//
+// Each packet's host time is the stream's base (MediaSchedule, from
+// arrivals on the host's clock) plus its RTP timestamp; it is due at that
+// plus D(t) (GlidePlan), less the output route's offset, on this clock. The
+// sink says when the next frame written is heard; the difference is the
+// error. Far off, it is taken out at once (frames skipped, or silence
+// written); close, a frame at a time from the smoothed error. While D
+// glides, the sound goes through TimeStretch at the line's speed. Once a
+// second it reports its latency, error and state to PlayTogether.
+//
+// arrived() runs on the decoder's thread and never blocks; everything else
+// runs on the writer's thread (start()), or in pump() turns in a test.
+class AudioScheduler
+{
+public:
+    using HostClockFn = std::function<std::optional<ClockEstimate::Result>()>;
+
+    // Two seconds of 5 ms packets: more than any D.
+    static constexpr int kQueue = 400;
+    // As soon as it can, at most this much waits, as upstream.
+    static constexpr qint64 kAsapPendingNs = 40'000'000LL;
+    static constexpr qint64 kTimestampEveryNs = 200'000'000LL;
+    // Allowed for decoding and handing over, in the latency reported.
+    static constexpr qint64 kSlackNs = 2'000'000LL;
+    // How much of each timestamp reading (5 a second) goes into frame 0's time.
+    static constexpr double kFrameZeroSmoothing = 0.1;
+    // A reading this far off is a real change (an underrun the count missed).
+    static constexpr double kFrameZeroJumpNs = 30e6;
+    // How much of each packet's error goes into the smoothed one.
+    static constexpr double kSmoothing = 0.05;
+    // Seconds of measurement before this player's latency is reported.
+    static constexpr int kLeadsBeforeReport = 5;
+    // Scheduled this long with no jump, a player is in step.
+    static constexpr qint64 kInStepNs = 1'000'000'000LL;
+    // Packets played as soon as it can before that delay is believed.
+    static constexpr int kAsSoonSamples = 20;
+    static constexpr qint64 kRouteEveryNs = 1'000'000'000LL;
+
+    // `together` gives the move and tunables and takes the report; it must
+    // outlive this. `offsetMsFor` gives a route's sound offset. `samplesPerFrame`
+    // is Moonlight's packet length, which is also the silence chunk.
+    AudioScheduler(PlayTogether* together, HostClockFn hostClock, std::function<qint64()> now,
+                   std::function<int(const QString&)> offsetMsFor, int rate, int channels, int samplesPerFrame);
+    ~AudioScheduler(); // stops
+
+    AudioScheduler(const AudioScheduler&) = delete;
+    AudioScheduler& operator=(const AudioScheduler&) = delete;
+
+    // The sink to play on, or none (null) while it is rebuilt. A new sink
+    // starts afresh, at D if the writer was at D (RebuildAtD). Waits for the
+    // writer's turn in hand, so the old sink can be freed once it returns.
+    void setSink(PresentedAudioSink* sink);
+
+    // On the decoder's thread: never blocks. tsMs is the packet's RTP
+    // timestamp (host ms since the stream's sound began); arrivedNs when it
+    // arrived on this clock, 0 for one concealed for a lost packet.
+    void arrived(const float* pcm, int frames, qint64 tsMs, qint64 arrivedNs);
+
+    // One turn of the writer; how long (ms) to wait before the next, 0 for
+    // none.
+    int pump();
+    // Runs the writer on a thread of its own until stop().
+    void start();
+    // Stops the writer and clears the plan the picture follows.
+    void stop();
+
+    // For the overlay and the tests.
+    int jumps() const { return m_Jumps.load(); }
+    int nudges() const { return m_Nudges.load(); }
+    double smoothedErrorMs() const { return m_SmoothedErrorMsShown.load(); }
+    bool playingAtD() const { return m_PlayingAtDShown.load(); }
+
+private:
+    struct Packet
+    {
+        std::vector<float> pcm;
+        qint64 tsMs = 0;
+        qint64 arrivedNs = 0;
+        int frames() const;
+        int channels = 0;
+    };
+
+    qint64 aheadFrames(const SyncTunables& tunables) const;
+    std::unique_ptr<Packet> take();
+    void onNewSink(qint64 now);
+    void noteMove(const DelayMove& move);
+    void publishPlan(const std::optional<DelayMove>& prev, const DelayMove& move, bool scheduled);
+    qint64 asSoonNs(qint64 now);
+    qint64 scheduledAsSoonNs(qint64 now);
+    void measureAsSoon(const Packet& packet, int frame, std::optional<qint64> playAt,
+                       const std::optional<ClockEstimate::Result>& clock, std::optional<qint64> base);
+    bool noteRoute(qint64 now);
+    void noteStep(bool scheduled, bool wantScheduled, qint64 now, const SyncTunables& tunables);
+    void applyVolume();
+    void play(const Packet& p, int frame, int frames, double speed);
+    void endStretch();
+    void write(const float* pcm, int frames);
+    void writeSilence(int frames);
+    std::optional<qint64> playTimeOfNextWrite(qint64 now);
+    void dropStale(qint64 now);
+    void noteLead(qint64 now);
+    void run();
+
+    PlayTogether* m_Together;
+    HostClockFn m_HostClock;
+    std::function<qint64()> m_Now;
+    int m_Rate;
+    int m_Channels;
+    int m_SamplesPerFrame;
+    std::vector<float> m_Silence;
+
+    // The decoder's thread hands packets over here.
+    std::mutex m_QueueLock;
+    std::condition_variable m_QueueWake;
+    std::deque<std::unique_ptr<Packet>> m_Queue;
+    MediaSchedule m_Schedule;
+
+    // The sink, swapped under m_SinkLock, which the writer holds for a turn.
+    QMutex m_SinkLock;
+    PresentedAudioSink* m_Sink = nullptr;
+    bool m_SinkChanged = false;
+    bool m_HadSink = false;
+
+    std::thread m_Thread;
+    std::atomic<bool> m_Stopped{false};
+    bool m_Running = false;
+
+    // The writer's own, from here on.
+    TimeStretch m_Stretch;
+    RouteOffset m_RouteOffset;
+    std::unique_ptr<Packet> m_Packet;
+    int m_Frame = 0;
+    qint64 m_Written = 0;
+    // Scheduled, at most this much is written ahead of what the sink has
+    // played (the host's aheadMs): what it holds is latency, which the host
+    // would make every player wait for.
+    qint64 m_AheadFrames = 0;
+    // When frame 0 would be heard, from the sink's timestamps, smoothed.
+    double m_FrameZeroNs = 0;
+    bool m_HaveFrameZero = false;
+    qint64 m_StampReadAt = 0;
+    int m_Underruns = 0;
+    qint64 m_LeadNs = 0;
+    qint64 m_LeadSince = 0;
+    qint64 m_LeadMostNs = 0;
+    // The last ten seconds' most, of which the median is reported.
+    qint64 m_Leads[10] = {};
+    int m_LeadCount = 0;
+    std::atomic<int> m_Jumps{0};
+    qint64 m_LatePackets = 0;
+    std::atomic<int> m_Nudges{0};
+    double m_SmoothedErrorNs = 0;
+    std::atomic<double> m_SmoothedErrorMsShown{0};
+    // Where the sound goes, and its offset: heard this much after the sink
+    // says, so written that much earlier.
+    QString m_Route = QStringLiteral("other");
+    qint64 m_OffsetNs = 0;
+    bool m_RouteAsked = false;
+    qint64 m_RouteAt = 0;
+    // This player's own delay as soon as it can, smoothed; its floor in the
+    // plan (PlanFloor); -1 until measured.
+    double m_AsSoonMeasuredNs = 0;
+    int m_AsSoonSamples = 0;
+    qint64 m_PlanAsSoonNs = -1;
+    PlanFloor m_Floor;
+    std::optional<DelayMove> m_LastMove;
+    // A move to 0 has brought this player down the line to its floor.
+    bool m_ReachedAsSoon = false;
+    std::shared_ptr<const GlidePlan> m_Plan;
+    bool m_PlayingAtD = false;
+    std::atomic<bool> m_PlayingAtDShown{false};
+    bool m_Stretching = false;
+    // In step: scheduled for a while with no jump.
+    qint64 m_ScheduledSince = 0;
+    qint64 m_LastJumpAt = 0;
+    JoinGate m_Gate;
+    bool m_AtLine = false;
+    qint64 m_HeardSince = 0;
+    bool m_Muted = false;
+    std::optional<bool> m_SinkMuted;
+    RebuildAtD m_RebuiltAtD;
+    // The next block is taken out at once, whatever its error.
+    bool m_Resync = false;
+};
+
+}

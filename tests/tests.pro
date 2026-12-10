@@ -13,6 +13,7 @@ PKGCONFIG += openssl
 
 include(../app/strmqt/core/core.pri)
 include(../app/strmqt/sync/sync.pri)
+include(../app/strmqt/platform/platform.pri)
 
 SOURCES += \
     main.cpp \
@@ -24,7 +25,8 @@ SOURCES += \
     tst_onecode.cpp \
     tst_sync.cpp \
     tst_playtogether.cpp \
-    tst_clock.cpp
+    tst_clock.cpp \
+    tst_audioscheduler.cpp
 
 RESOURCES += vectors/vectors.qrc
 

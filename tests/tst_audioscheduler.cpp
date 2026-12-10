@@ -1,0 +1,443 @@
+#include "audioscheduler.h"
+#include "certpin.h"
+#include "fakestrmqt.h"
+#include "javarandom.h"
+#include "playtogether.h"
+#include "presentedaudiosink.h"
+#include "testutil.h"
+
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTest>
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <memory>
+
+using namespace StrmQt;
+
+namespace {
+
+constexpr qint64 MS = 1'000'000LL;
+constexpr qint64 S = 1'000'000'000LL;
+constexpr int RATE = 48000;
+constexpr int CH = 2;
+constexpr int PACKET = 240; // 5 ms
+
+// A sink on the simulated clock: it plays RATE frames a second from its
+// first write, each heard `latency` after it plays, and records when every
+// frame was heard (by the frame's first-channel value; 0 is silence).
+class FakeSink : public PresentedAudioSink
+{
+public:
+    FakeSink(const qint64* clock, qint64 latency) : m_Clock(clock), m_Latency(latency) {}
+
+    int rate() const override { return RATE; }
+    int channels() const override { return CH; }
+
+    int write(const float* pcm, int frames) override
+    {
+        update();
+        if (!m_Started) {
+            m_Started = true;
+            m_StartedAt = *m_Clock;
+            m_LastNow = *m_Clock;
+        }
+        for (int i = 0; i < frames; i++) {
+            m_Values.push_back(pcm[i * CH]);
+        }
+        m_Written += frames;
+        return frames;
+    }
+
+    qint64 playbackHead() override
+    {
+        update();
+        return qint64(m_Played);
+    }
+
+    bool timestamp(qint64& framePosition, qint64& heardNs) override
+    {
+        update();
+        if (!m_Started || *m_Clock - m_StartedAt < m_SilentForNs) {
+            return false;
+        }
+        framePosition = qint64(m_Played);
+        heardNs = *m_Clock + m_Latency - qint64((m_Played - double(framePosition)) * 1e9 / RATE);
+        return true;
+    }
+
+    int underruns() override { return m_Underruns; }
+    void setMuted(bool muted) override { m_Mutes.push_back(muted); }
+    QString route() override { return QStringLiteral("hdmi"); }
+
+    // The output's own delay changes (another device in the chain).
+    void setLatency(qint64 latency) { m_Latency = latency; }
+    // No timestamp for this long after the first write, as a new stream.
+    void silentFor(qint64 ns) { m_SilentForNs = ns; }
+
+    // When each frame with this first-channel value was heard.
+    struct Heard
+    {
+        float value;
+        qint64 at;
+    };
+    const std::vector<Heard>& heard() const { return m_Heard; }
+    const std::vector<bool>& mutes() const { return m_Mutes; }
+
+private:
+    void update()
+    {
+        if (!m_Started) {
+            return;
+        }
+        qint64 now = *m_Clock;
+        if (now <= m_LastNow) {
+            return;
+        }
+        double from = m_Played;
+        double to = m_Played + double(now - m_LastNow) * RATE / 1e9;
+        if (to > double(m_Written)) {
+            if (from < double(m_Written)) {
+                m_Underruns++;
+            }
+            to = double(m_Written);
+        }
+        for (qint64 n = qint64(std::ceil(from)); double(n) < to; n++) {
+            qint64 at = m_LastNow + qint64((double(n) - from) * 1e9 / RATE) + m_Latency;
+            m_Heard.push_back({m_Values[size_t(n)], at});
+        }
+        m_Played = to;
+        m_LastNow = now;
+    }
+
+    const qint64* m_Clock;
+    qint64 m_Latency;
+    qint64 m_SilentForNs = 0;
+    bool m_Started = false;
+    qint64 m_StartedAt = 0;
+    qint64 m_LastNow = 0;
+    double m_Played = 0;
+    qint64 m_Written = 0;
+    int m_Underruns = 0;
+    std::vector<float> m_Values;
+    std::vector<Heard> m_Heard;
+    std::vector<bool> m_Mutes;
+};
+
+QByteArray answerFor(int fromMs, int toMs, qint64 atHostNs)
+{
+    return QString("{\"delayMs\":%2,\"tvs\":2,\"synced\":true,\"playing\":true,"
+                   "\"move\":{\"fromMs\":%1,\"toMs\":%2,\"atHostNs\":\"%3\",\"ratePct\":3.0}}")
+            .arg(fromMs).arg(toMs).arg(atHostNs).toUtf8();
+}
+
+}
+
+// The audio writer (AudioScheduler) against a simulated sink, host clock and
+// stream: 5 ms packets captured on the host, arriving 3 ms later or up to
+// 6 ms more, each frame's first-channel value its sample number from the
+// stream's start (so when it is heard says when it was due).
+class AudioSchedulerTest : public QObject
+{
+    Q_OBJECT
+
+    TestIdentity m_Identity;
+    std::unique_ptr<FakeStrmQt> m_Server;
+    std::shared_ptr<std::atomic<qint64>> m_TogetherClock;
+    std::unique_ptr<PlayTogether> m_Together;
+    std::unique_ptr<AudioScheduler> m_Scheduler;
+    std::unique_ptr<FakeSink> m_Sink;
+    qint64 m_Now = 0;
+    // The host's clock is this far ahead of this one.
+    const qint64 H = 5 * S;
+    // The host time of the stream's timestamp 0, and the fastest delivery.
+    const qint64 kBaseHost = H + S;
+    const qint64 kFastest = 3 * MS;
+    qint64 m_NextTs = 0;
+    JavaRandom m_Random{7};
+    // Packets sent with no arrival time (concealed), from..to (ms of stream).
+    qint64 m_ConcealFrom = -1;
+    qint64 m_ConcealTo = -1;
+
+    void answer(const QByteArray& json)
+    {
+        m_Server->setSyncAnswer(json);
+        QVERIFY(m_Together->tick());
+    }
+
+    // Runs the stream until local time `until`, a millisecond at a time.
+    void runUntil(qint64 until)
+    {
+        while (m_Now < until) {
+            // Every packet captured by now that has arrived.
+            for (;;) {
+                qint64 captured = kBaseHost + m_NextTs * MS;
+                qint64 delay = kFastest + (m_NextTs % 20 == 5 ? qint64(m_Random.nextDouble() * 6 * MS) : 0);
+                qint64 arrives = captured - H + delay;
+                if (arrives > m_Now) {
+                    break;
+                }
+                std::vector<float> pcm(PACKET * CH);
+                for (int i = 0; i < PACKET; i++) {
+                    float value = float(m_NextTs * (RATE / 1000) + i + 1);
+                    pcm[size_t(i * CH)] = value;
+                    pcm[size_t(i * CH + 1)] = value;
+                }
+                bool concealed = m_NextTs >= m_ConcealFrom && m_NextTs < m_ConcealTo;
+                m_Scheduler->arrived(pcm.data(), PACKET, m_NextTs, concealed ? 0 : arrives);
+                m_NextTs += 5;
+            }
+            for (int turn = 0; turn < 50 && m_Scheduler->pump() == 0; turn++) {
+            }
+            m_Now += MS;
+            *m_TogetherClock = m_Now;
+        }
+    }
+
+    // The most any frame heard on `sink` from local time `from` on is off
+    // from its capture plus `delayMs` (on this clock); the count checked.
+    std::pair<qint64, int> worstOff(const FakeSink& sink, qint64 from, int delayMs)
+    {
+        qint64 worst = 0;
+        int count = 0;
+        for (const FakeSink::Heard& h : sink.heard()) {
+            if (h.at < from || h.value <= 0) {
+                continue;
+            }
+            qint64 sample = qint64(h.value) - 1;
+            qint64 capturedEstimate = kBaseHost + kFastest + sample * S / RATE;
+            qint64 due = capturedEstimate + delayMs * MS - H;
+            worst = std::max(worst, std::abs(h.at - due));
+            count++;
+        }
+        return {worst, count};
+    }
+
+    void makeScheduler()
+    {
+        const qint64 h = H;
+        const qint64* now = &m_Now;
+        m_Scheduler = std::make_unique<AudioScheduler>(
+                m_Together.get(),
+                [h]() {
+                    ClockEstimate::Result r;
+                    r.offsetNs = h;
+                    r.samples = 20;
+                    return std::optional<ClockEstimate::Result>(r);
+                },
+                [now]() { return *now; }, [](const QString&) { return 0; }, RATE, CH, PACKET);
+        m_Sink = std::make_unique<FakeSink>(&m_Now, 20 * MS);
+        m_Scheduler->setSink(m_Sink.get());
+    }
+
+private slots:
+    void initTestCase() { m_Identity = TestIdentity::make("StrmQt"); }
+
+    void init()
+    {
+        m_Server = std::make_unique<FakeStrmQt>(m_Identity);
+        QString token = m_Server->pairDevice();
+        QString fingerprint = CertPin::fetch("127.0.0.1", m_Server->port(), 2000);
+        m_Now = 100 * MS;
+        m_TogetherClock = std::make_shared<std::atomic<qint64>>(m_Now);
+        auto clock = m_TogetherClock;
+        m_Together = std::make_unique<PlayTogether>("127.0.0.1", m_Server->port(), fingerprint, token,
+                                                    []() { return 0; }, [clock]() { return clock->load(); });
+        m_NextTs = 0;
+        m_Random = JavaRandom(7);
+        m_ConcealFrom = m_ConcealTo = -1;
+        makeScheduler();
+    }
+
+    void cleanup()
+    {
+        m_Scheduler.reset();
+        m_Sink.reset();
+        m_Together.reset();
+        m_Server.reset();
+    }
+
+    void withNoMoveItPlaysAsSoonAsItCan()
+    {
+        answer(answerFor(0, 0, 0));
+        runUntil(4 * S);
+        QVERIFY(!m_Scheduler->playingAtD());
+        // Heard soon after it arrived: the sink's 20 ms and what it holds.
+        qint64 worst = 0;
+        int count = 0;
+        for (const FakeSink::Heard& h : m_Sink->heard()) {
+            if (h.at < 2 * S || h.value <= 0) {
+                continue;
+            }
+            qint64 sample = qint64(h.value) - 1;
+            qint64 arrived = kBaseHost + sample * S / RATE - H;
+            worst = std::max(worst, h.at - arrived);
+            count++;
+        }
+        QVERIFY(count > 1000);
+        QVERIFY2(worst < 100 * MS, qPrintable(QString("heard %1 ms after capture").arg(worst / 1e6)));
+        QJsonObject report = QJsonDocument::fromJson(m_Together->reportJson()).object();
+        QVERIFY(!m_Together->holding());
+        QVERIFY(report.value("errorMs").isNull() || std::isnan(report.value("errorMs").toDouble(std::nan(""))));
+    }
+
+    void aMoveToDPlaysEachFrameAtCapturePlusD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(10 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        auto [worst, count] = worstOff(*m_Sink, 6 * S, 300);
+        QVERIFY(count > 100'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void lateByMoreThanTheJumpSkipsFrames()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        int jumps = m_Scheduler->jumps();
+        m_Sink->setLatency(60 * MS); // 40 ms later than it was
+        runUntil(9 * S);
+        // Skipped, a packet a turn, until under jumpMs: not 40 ms of nudges.
+        QVERIFY(m_Scheduler->jumps() > jumps);
+        QVERIFY2(std::abs(m_Scheduler->smoothedErrorMs()) < 20, qPrintable(QString::number(m_Scheduler->smoothedErrorMs())));
+        // The rest (under 20 ms) by nudges, about 4 ms a second.
+        runUntil(16 * S);
+        auto [worst, count] = worstOff(*m_Sink, 14 * S, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void earlyByMoreThanTheJumpPlaysSilence()
+    {
+        m_Sink->setLatency(60 * MS);
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        int jumps = m_Scheduler->jumps();
+        m_Sink->setLatency(20 * MS); // 40 ms sooner
+        runUntil(12 * S);
+        QVERIFY(m_Scheduler->jumps() > jumps);
+        auto [worst, count] = worstOff(*m_Sink, 10 * S, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void smallErrorsNudgeOneFrame()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        int jumps = m_Scheduler->jumps();
+        int nudges = m_Scheduler->nudges();
+        m_Sink->setLatency(25 * MS); // 5 ms later: under jumpMs
+        runUntil(17 * S);
+        QCOMPARE(m_Scheduler->jumps(), jumps);
+        // 5 ms is 240 frames, less the 1 ms deadband (MediaSchedule): about 190.
+        QVERIFY2(m_Scheduler->nudges() - nudges >= 150,
+                 qPrintable(QString("%1 nudges, error %2 ms").arg(m_Scheduler->nudges() - nudges).arg(m_Scheduler->smoothedErrorMs())));
+        // Within the 1 ms deadband, and what frame 0's smoothing (a tenth of
+        // each reading, 5 a second) has still to take in of the 5 ms.
+        auto [worst, count] = worstOff(*m_Sink, 15 * S, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 1200'000, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void aGlideStretchesAndEndsSeamlessly()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        int jumps = m_Scheduler->jumps();
+        // From 300 to 400 ms at 3 %: 3.3 s of glide, from host time local 8 s.
+        answer(answerFor(300, 400, 8 * S + H));
+        runUntil(18 * S);
+        QCOMPARE(m_Scheduler->jumps(), jumps); // glided, not jumped
+        auto [worst, count] = worstOff(*m_Sink, 16 * S, 400);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void theReportCarriesP50P95AndErrorOnceASecond()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(12 * S);
+        QJsonObject report = QJsonDocument::fromJson(m_Together->reportJson()).object();
+        double p50 = report.value("p50Ms").toDouble(-1);
+        double p95 = report.value("p95Ms").toDouble(-1);
+        QVERIFY2(p50 > 20 && p95 >= p50, qPrintable(QString::fromUtf8(m_Together->reportJson())));
+        // The sink's 20 ms, what is written ahead, the late packets: well under D.
+        QVERIFY(p95 < 200);
+        QVERIFY(std::abs(report.value("errorMs").toDouble(99)) < 1);
+        QCOMPARE(report.value("route").toString(), QString("hdmi"));
+    }
+
+    void aConcealedPacketDoesNotMoveTheBase()
+    {
+        answer(answerFor(300, 300, 0));
+        // A second of lost packets, concealed (no arrival time), from 6 s in.
+        m_ConcealFrom = 5000;
+        m_ConcealTo = 6000;
+        runUntil(5800 * MS);
+        int jumps = m_Scheduler->jumps();
+        runUntil(10 * S);
+        QCOMPARE(m_Scheduler->jumps(), jumps);
+        auto [worst, count] = worstOff(*m_Sink, 6 * S, 300);
+        QVERIFY(count > 100'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void aRebuiltSinkStaysAtD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        // The device went away and came back: a new sink, another latency,
+        // and no timestamp for its first 300 ms.
+        FakeSink second(&m_Now, 45 * MS);
+        second.silentFor(300 * MS);
+        m_Scheduler->setSink(&second);
+        runUntil(16 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        // Silent and at D while it waits; muted until its first packet at D.
+        QVERIFY(!second.mutes().empty());
+        QCOMPARE(second.mutes().front(), true);
+        QCOMPARE(second.mutes().back(), false);
+        auto [worst, count] = worstOff(second, 14 * S, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+        m_Scheduler->setSink(m_Sink.get());
+    }
+
+    void aJoiningPlayerIsMutedUntilItPlaysAtD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(10 * S);
+        // Held while undecided (its floor not measured yet), let go once at D.
+        const std::vector<bool>& mutes = m_Sink->mutes();
+        QVERIFY(std::find(mutes.begin(), mutes.end(), true) != mutes.end());
+        QCOMPARE(mutes.back(), false);
+        QVERIFY(!m_Together->holding());
+    }
+
+    void stoppingEndsTheWriterAndClearsThePlan()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        QVERIFY(m_Together->plan());
+        // On its own thread (the clock stands still: it writes silence at D, a chunk a turn).
+        m_Scheduler->start();
+        QTest::qWait(50);
+        m_Scheduler->stop();
+        QVERIFY(!m_Together->plan());
+        // Nothing after stop() puts one back.
+        QCOMPARE(m_Scheduler->pump(), -1);
+        QVERIFY(!m_Together->plan());
+    }
+};
+
+int runAudioSchedulerTests(int argc, char** argv)
+{
+    AudioSchedulerTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "tst_audioscheduler.moc"

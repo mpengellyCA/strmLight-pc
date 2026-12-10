@@ -2,6 +2,7 @@
 # QtCore/QtNetwork only, so tests/ builds it without the GUI.
 include(core/core.pri)
 include(sync/sync.pri)
+include(platform/platform.pri)
 
 SOURCES += \
     $$PWD/brand.cpp \

@@ -1,0 +1,549 @@
+#include "audioscheduler.h"
+
+#include "capturehelpers.h"
+#include "playtogether.h"
+#include "presentedaudiosink.h"
+
+#include <QDebug>
+#include <QMutexLocker>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+
+namespace StrmQt {
+
+namespace {
+
+qint64 jround(double x)
+{
+    return qint64(std::floor(x + 0.5));
+}
+
+}
+
+int AudioScheduler::Packet::frames() const
+{
+    return channels > 0 ? int(pcm.size()) / channels : 0;
+}
+
+AudioScheduler::AudioScheduler(PlayTogether* together, HostClockFn hostClock, std::function<qint64()> now,
+                               std::function<int(const QString&)> offsetMsFor, int rate, int channels,
+                               int samplesPerFrame)
+    : m_Together(together),
+      m_HostClock(std::move(hostClock)),
+      m_Now(std::move(now)),
+      m_Rate(rate),
+      m_Channels(channels),
+      m_SamplesPerFrame(samplesPerFrame),
+      m_Silence(static_cast<size_t>(samplesPerFrame * channels), 0.0f),
+      m_Schedule(together->tunables().reportWindowS),
+      m_Stretch(rate, channels),
+      m_RouteOffset(std::move(offsetMsFor))
+{
+    m_AheadFrames = aheadFrames(together->tunables());
+}
+
+AudioScheduler::~AudioScheduler()
+{
+    stop();
+}
+
+void AudioScheduler::setSink(PresentedAudioSink* sink)
+{
+    QMutexLocker lock(&m_SinkLock);
+    if (sink == m_Sink) {
+        return;
+    }
+    m_Sink = sink;
+    m_SinkChanged = sink != nullptr;
+}
+
+void AudioScheduler::arrived(const float* pcm, int frames, qint64 tsMs, qint64 arrivedNs)
+{
+    if (arrivedNs != 0) {
+        std::optional<ClockEstimate::Result> clock = m_HostClock();
+        if (clock) {
+            m_Schedule.arrived(tsMs * 1'000'000LL, clock->at(arrivedNs), arrivedNs);
+        }
+    }
+    // The decoder fills one buffer for every packet; this one plays later.
+    auto packet = std::make_unique<Packet>();
+    packet->pcm.assign(pcm, pcm + frames * m_Channels);
+    packet->tsMs = tsMs;
+    packet->arrivedNs = arrivedNs;
+    packet->channels = m_Channels;
+    {
+        std::lock_guard<std::mutex> lock(m_QueueLock);
+        if (int(m_Queue.size()) >= kQueue) {
+            qInfo() << "StrmQt audio: queue full, a packet dropped";
+            return;
+        }
+        m_Queue.push_back(std::move(packet));
+    }
+    m_QueueWake.notify_one();
+}
+
+qint64 AudioScheduler::aheadFrames(const SyncTunables& tunables) const
+{
+    return std::max<qint64>(2LL * m_SamplesPerFrame, qint64(m_Rate) * tunables.aheadMs / 1000);
+}
+
+std::unique_ptr<AudioScheduler::Packet> AudioScheduler::take()
+{
+    std::lock_guard<std::mutex> lock(m_QueueLock);
+    if (m_Queue.empty()) {
+        return nullptr;
+    }
+    std::unique_ptr<Packet> p = std::move(m_Queue.front());
+    m_Queue.pop_front();
+    return p;
+}
+
+void AudioScheduler::onNewSink(qint64 now)
+{
+    // At D, it waits there for its first timestamp, muted until its first
+    // packet at D; as soon as it can, it plays at once.
+    if (m_HadSink) {
+        m_RebuiltAtD.rebuilt(m_PlayingAtD, now);
+    }
+    m_HadSink = true;
+    m_SinkMuted.reset();
+    applyVolume();
+    m_Written = 0;
+    m_HaveFrameZero = false;
+    m_Underruns = 0;
+    m_LeadCount = 0;
+    m_LeadMostNs = 0;
+    m_LeadSince = 0;
+    m_Stretching = false;
+    m_Stretch.reset();
+    m_RouteAsked = false;
+    m_AsSoonSamples = 0;
+    m_Resync = true;
+}
+
+int AudioScheduler::pump()
+{
+    QMutexLocker sinkLock(&m_SinkLock);
+    if (m_Stopped) {
+        return -1;
+    }
+    if (!m_Sink) {
+        // Nothing to play on: what comes is let go, as Android does with no track.
+        std::lock_guard<std::mutex> lock(m_QueueLock);
+        m_Queue.clear();
+        m_Packet.reset();
+        return 5;
+    }
+    if (m_SinkChanged) {
+        m_SinkChanged = false;
+        onNewSink(m_Now());
+    }
+
+    // Move first: the prev read after it is never older (PlayTogether::prevMove).
+    DelayMove move = m_Together->move();
+    std::optional<DelayMove> prev = m_Together->prevMove();
+    SyncTunables tunables = m_Together->tunables();
+    m_AheadFrames = aheadFrames(tunables);
+    m_Schedule.setReportWindowS(tunables.reportWindowS);
+    noteMove(move);
+
+    // At D while D > 0, and while a move to 0 brings a player playing at D
+    // down to its floor.
+    bool wantScheduled = move.toMs() > 0 || (move.fromMs() > 0 && m_PlayingAtD && !m_ReachedAsSoon);
+    // A stream starts only once its buffer is full, which may be more than
+    // aheadMs: until it plays, it is filled.
+    qint64 head = m_Sink->playbackHead();
+    if (wantScheduled && head > 0 && m_Written - head >= m_AheadFrames) {
+        return 2;
+    }
+    if (!m_Packet) {
+        // Scheduled, silence goes in when nothing is due; as soon as it can,
+        // nothing is written until there is something to play.
+        m_Packet = take();
+        m_Frame = 0;
+    }
+    qint64 now = m_Now();
+    bool routeChanged = noteRoute(now);
+    std::optional<qint64> playAt = playTimeOfNextWrite(now);
+    if (playAt) {
+        if (m_HeardSince == 0) {
+            m_HeardSince = now;
+        }
+        noteLead(now);
+    }
+    std::optional<ClockEstimate::Result> clock = m_HostClock();
+    std::optional<qint64> base = m_Schedule.baseNs(now);
+    // As soon as it can, the floor is its delay as it plays now; at D, the
+    // scheduled estimate.
+    m_PlanAsSoonNs = m_PlayingAtD
+            ? m_Floor.atD(now, [this](qint64 t) { return scheduledAsSoonNs(t); }, routeChanged)
+            : m_Floor.asSoon(wantScheduled, m_AsSoonSamples >= kAsSoonSamples ? jround(m_AsSoonMeasuredNs) : -1);
+    // As soon as it can until its floor is measured.
+    bool canSchedule = wantScheduled && clock && base && m_PlanAsSoonNs >= 0;
+    bool scheduled = canSchedule && playAt.has_value();
+    // A sink rebuilt at D has no time yet: it stays at D, in silence, until it has.
+    bool waiting = m_RebuiltAtD.waits(canSchedule, playAt.has_value(), now);
+    bool atD = scheduled || waiting;
+    // The picture is held by D only while the sound really plays at D.
+    publishPlan(prev, move, atD);
+    noteStep(atD, wantScheduled, now, tunables);
+    if (m_PlayingAtD && !atD) {
+        // Back to as soon as it can: that delay is measured afresh.
+        m_AsSoonSamples = 0;
+    }
+    m_PlayingAtD = atD;
+    m_PlayingAtDShown = atD;
+    if (waiting) {
+        // Its packet kept and nothing dropped.
+        writeSilence(m_SamplesPerFrame);
+        return 0;
+    }
+    if (!scheduled) {
+        m_Resync = false;
+        endStretch();
+        if (m_Packet) {
+            measureAsSoon(*m_Packet, m_Frame, playAt, clock, base);
+            write(m_Packet->pcm.data() + m_Frame * m_Channels, m_Packet->frames() - m_Frame);
+            m_Packet.reset();
+            dropStale(now);
+            return 0;
+        }
+        if (wantScheduled) {
+            writeSilence(m_SamplesPerFrame);
+            return 0;
+        }
+        return 2;
+    }
+    if (!m_Packet) {
+        // Nothing is in when it is needed: the next packet comes that much
+        // late, and the nudges take it out (Moonlight's sound does not resync).
+        writeSilence(m_SamplesPerFrame);
+        return 0;
+    }
+
+    qint64 hostNs = *base + m_Packet->tsMs * 1'000'000LL + qint64(m_Frame) * 1'000'000'000LL / m_Rate;
+    qint64 jumpNs = qint64(tunables.jumpMs) * 1'000'000LL;
+    if (m_Gate.undecided() && CaptureSchedule::mayDecideJoin(false, false)) {
+        // Decided once, at the first packet at D (GlidePlan::isJoiner).
+        m_Gate.decide(GlidePlan::isJoiner(prev, move, hostNs, m_Plan->asSoonNs, jumpNs));
+    }
+    m_AtLine = GlidePlan::lineAtFloor(prev, move, hostNs, m_Plan->asSoonNs, jumpNs);
+    if (move.toMs() == 0 && !GlidePlan::underPrev(prev, move, hostNs) && m_Plan->atFloor(hostNs)) {
+        // Down the line to its floor: as soon as it can from here, this packet first.
+        m_ReachedAsSoon = true;
+        return 0;
+    }
+    qint64 delayNs = m_Plan->delayNs(hostNs);
+    double speed = m_Plan->speed(hostNs);
+    qint64 due = clock->localAt(hostNs + delayNs) - m_OffsetNs;
+    // What the stretch holds is heard before this packet.
+    qint64 heldNs = m_Stretching ? qint64(m_Stretch.heldFrames()) * 1'000'000'000LL / m_Rate : 0;
+    qint64 error = *playAt + heldNs - due;
+    int frames = m_Packet->frames();
+    bool resyncNow = m_Resync;
+    m_Resync = false;
+    if (resyncNow) {
+        m_SmoothedErrorNs = 0;
+    }
+    // Far off: at once, from this error. Close: a frame at most each packet,
+    // from the smoothed error, since the sink's timestamp wobbles by more
+    // than a frame.
+    int correction = CaptureSchedule::jumpFrames(error, m_Rate, jumpNs, resyncNow);
+    if (correction > 1 || correction < -1) {
+        m_Jumps++;
+        m_LastJumpAt = now;
+        m_SmoothedErrorNs = 0;
+        if (correction > 0) {
+            // Late: skip what would be heard late.
+            m_LatePackets++;
+            m_Frame += correction;
+            if (m_Frame >= frames) {
+                m_Packet.reset();
+            }
+        }
+        else {
+            // Early: wait, playing silence; waited out to within 2 ms.
+            writeSilence(std::min(-correction, m_SamplesPerFrame));
+            m_Resync = CaptureSchedule::stillResyncing(correction);
+        }
+        return 0;
+    }
+    if (m_RebuiltAtD.muted()) {
+        // The new sink's first packet at D: heard from here.
+        m_RebuiltAtD.played();
+        applyVolume();
+    }
+    m_SmoothedErrorNs += (double(error) - m_SmoothedErrorNs) * kSmoothing;
+    m_SmoothedErrorMsShown = m_SmoothedErrorNs / 1e6;
+    m_Together->setErrorNs(jround(m_SmoothedErrorNs));
+    int nudge = MediaSchedule::correction(jround(m_SmoothedErrorNs), m_Rate, jumpNs);
+    qint64 frameNs = 1'000'000'000LL / m_Rate;
+    if (nudge > 0 && m_Frame + 1 < frames) {
+        // A little late: one frame left out.
+        m_Nudges++;
+        m_Frame++;
+        m_SmoothedErrorNs -= double(frameNs);
+    }
+    else if (nudge < 0) {
+        // A little early: one frame twice.
+        m_Nudges++;
+        play(*m_Packet, m_Frame, 1, speed);
+        m_SmoothedErrorNs += double(frameNs);
+    }
+    play(*m_Packet, m_Frame, frames - m_Frame, speed);
+    m_Packet.reset();
+    return 0;
+}
+
+void AudioScheduler::noteMove(const DelayMove& move)
+{
+    if (!m_LastMove || !(*m_LastMove == move)) {
+        m_LastMove = move;
+        m_ReachedAsSoon = false;
+    }
+}
+
+void AudioScheduler::publishPlan(const std::optional<DelayMove>& prev, const DelayMove& move, bool scheduled)
+{
+    if (m_Stopped) {
+        // stop() clears the plan; a writer outliving it must not put one back.
+        return;
+    }
+    const GlidePlan* p = m_Plan.get();
+    if (p && p->prev == prev && p->move == move && p->asSoonNs == m_PlanAsSoonNs && p->scheduled == scheduled) {
+        return;
+    }
+    m_Plan = std::make_shared<const GlidePlan>(prev, move, m_PlanAsSoonNs, scheduled);
+    m_Together->setPlan(m_Plan);
+}
+
+qint64 AudioScheduler::asSoonNs(qint64 now)
+{
+    if (!m_PlayingAtD) {
+        return m_AsSoonSamples >= kAsSoonSamples ? jround(m_AsSoonMeasuredNs) : -1;
+    }
+    return scheduledAsSoonNs(now);
+}
+
+qint64 AudioScheduler::scheduledAsSoonNs(qint64 now)
+{
+    if (m_LeadCount == 0 || !m_Schedule.baseNs(now)) {
+        return -1;
+    }
+    return m_Schedule.latePercentileNs(now, 0.50) + m_LeadNs + m_OffsetNs + kSlackNs;
+}
+
+void AudioScheduler::measureAsSoon(const Packet& packet, int frame, std::optional<qint64> playAt,
+                                   const std::optional<ClockEstimate::Result>& clock, std::optional<qint64> base)
+{
+    if (!playAt || !clock || !base) {
+        return;
+    }
+    qint64 captured = *base + packet.tsMs * 1'000'000LL + qint64(frame) * 1'000'000'000LL / m_Rate;
+    qint64 own = clock->at(*playAt) + m_OffsetNs - captured;
+    m_AsSoonMeasuredNs = m_AsSoonSamples == 0 ? double(own)
+                                              : m_AsSoonMeasuredNs + (double(own) - m_AsSoonMeasuredNs) * kSmoothing;
+    m_AsSoonSamples++;
+}
+
+bool AudioScheduler::noteRoute(qint64 now)
+{
+    if (m_RouteAsked && now - m_RouteAt < kRouteEveryNs) {
+        return false;
+    }
+    m_RouteAsked = true;
+    m_RouteAt = now;
+    QString was = m_Route;
+    PresentedAudioSink* sink = m_Sink;
+    m_Route = m_RouteOffset.routeAt(now, [sink]() { return sink->route(); });
+    qint64 offset = m_RouteOffset.offsetNs(m_Route);
+    bool changed = m_Route != was || offset != m_OffsetNs;
+    m_OffsetNs = offset;
+    return changed;
+}
+
+void AudioScheduler::noteStep(bool scheduled, bool wantScheduled, qint64 now, const SyncTunables& tunables)
+{
+    if (!scheduled) {
+        m_ScheduledSince = 0;
+    }
+    else if (m_ScheduledSince == 0) {
+        m_ScheduledSince = now;
+    }
+    bool inStep = scheduled && now - m_ScheduledSince > kInStepNs && now - m_LastJumpAt > kInStepNs;
+    bool heardAlone = m_Together->answered() && m_HeardSince != 0 && now - m_HeardSince > kInStepNs;
+    bool hold = m_Gate.step(wantScheduled, inStep, m_AtLine, heardAlone, now,
+                            qint64(tunables.joinTimeoutS) * 1'000'000'000LL);
+    m_Together->setHeld(hold);
+    m_Muted = hold;
+    applyVolume();
+}
+
+void AudioScheduler::applyVolume()
+{
+    bool muted = m_Muted || m_RebuiltAtD.muted();
+    if (m_Sink && (!m_SinkMuted || *m_SinkMuted != muted)) {
+        m_Sink->setMuted(muted);
+        m_SinkMuted = muted;
+    }
+}
+
+void AudioScheduler::play(const Packet& p, int frame, int frames, double speed)
+{
+    if (speed != 1.0) {
+        m_Stretching = true;
+    }
+    else {
+        // The glide is over: what the stretch holds goes out, and it is
+        // reset, so playing in step costs nothing.
+        endStretch();
+    }
+    if (!m_Stretching) {
+        write(p.pcm.data() + frame * m_Channels, frames);
+    }
+    else {
+        int out = m_Stretch.processInto(p.pcm.data(), frame, frames, speed);
+        write(m_Stretch.floatOutput(), out);
+    }
+}
+
+void AudioScheduler::endStretch()
+{
+    if (m_Stretching) {
+        m_Stretching = false;
+        std::vector<float> rest = m_Stretch.flushFloat();
+        write(rest.data(), int(rest.size()) / m_Channels);
+    }
+}
+
+void AudioScheduler::write(const float* pcm, int frames)
+{
+    while (frames > 0 && !m_Stopped) {
+        int done = m_Sink->write(pcm, frames);
+        if (done <= 0) {
+            // The sink took nothing (it is going away): what is left is let go.
+            return;
+        }
+        m_Written += done;
+        pcm += qint64(done) * m_Channels;
+        frames -= done;
+    }
+}
+
+void AudioScheduler::writeSilence(int frames)
+{
+    write(m_Silence.data(), std::min(frames, m_SamplesPerFrame));
+}
+
+std::optional<qint64> AudioScheduler::playTimeOfNextWrite(qint64 now)
+{
+    int underrunsNow = m_Sink->underruns();
+    bool underran = underrunsNow != m_Underruns;
+    if (!m_HaveFrameZero || now - m_StampReadAt > kTimestampEveryNs || underran) {
+        m_Underruns = underrunsNow;
+        m_StampReadAt = now;
+        qint64 position = 0;
+        qint64 heardNs = 0;
+        if (m_Sink->timestamp(position, heardNs) && heardNs != 0) {
+            double reading = double(heardNs) - double(position) * 1e9 / m_Rate;
+            if (!m_HaveFrameZero || underran || std::abs(reading - m_FrameZeroNs) > kFrameZeroJumpNs) {
+                // A gap in what was heard, or the first reading.
+                m_FrameZeroNs = reading;
+                m_HaveFrameZero = true;
+            }
+            else {
+                m_FrameZeroNs += (reading - m_FrameZeroNs) * kFrameZeroSmoothing;
+            }
+        }
+    }
+    if (!m_HaveFrameZero) {
+        return std::nullopt;
+    }
+    return jround(m_FrameZeroNs + double(m_Written) * 1e9 / m_Rate);
+}
+
+void AudioScheduler::dropStale(qint64 now)
+{
+    std::lock_guard<std::mutex> lock(m_QueueLock);
+    while (!m_Queue.empty() && m_Queue.front()->arrivedNs != 0 && now - m_Queue.front()->arrivedNs > kAsapPendingNs) {
+        m_Queue.pop_front();
+    }
+}
+
+void AudioScheduler::noteLead(qint64 now)
+{
+    qint64 head = m_Sink->playbackHead();
+    qint64 lead = jround(m_FrameZeroNs + double(head + m_AheadFrames + m_SamplesPerFrame) * 1e9 / m_Rate) - now;
+    m_LeadMostNs = std::max(m_LeadMostNs, lead);
+    if (now - m_LeadSince < 1'000'000'000LL) {
+        return;
+    }
+    m_Leads[m_LeadCount++ % 10] = m_LeadMostNs;
+    m_LeadMostNs = 0;
+    m_LeadSince = now;
+    std::vector<qint64> sorted(m_Leads, m_Leads + std::min(m_LeadCount, 10));
+    std::sort(sorted.begin(), sorted.end());
+    m_LeadNs = sorted[sorted.size() / 2];
+
+    PlayTogether::Report report;
+    bool lateKnown = m_Schedule.baseNs(now) && m_Schedule.pastStart(now);
+    if (lateKnown && m_LeadCount >= kLeadsBeforeReport) {
+        std::vector<qint64> late = m_Schedule.latePercentilesNs(now, {0.50, 0.95});
+        qint64 own = m_LeadNs + m_OffsetNs + kSlackNs;
+        report.p50Ms = double(late[0] + own) / 1e6;
+        report.p95Ms = double(late[1] + own) / 1e6;
+        report.jitterMs = double(late[1] - late[0]) / 1e6;
+        m_Together->setLatencyMs(report.p95Ms);
+    }
+    qint64 asSoon = asSoonNs(now);
+    report.route = m_Route;
+    report.errorMs = m_PlayingAtD ? m_SmoothedErrorNs / 1e6 : std::nan("");
+    report.late = m_LatePackets;
+    report.underruns = m_Underruns;
+    report.asSoonMs = asSoon >= 0 ? double(asSoon) / 1e6 : -1;
+    report.held = m_Muted;
+    m_Together->setReport(report);
+}
+
+void AudioScheduler::start()
+{
+    if (m_Running) {
+        return;
+    }
+    m_Running = true;
+    m_Thread = std::thread([this]() { run(); });
+}
+
+void AudioScheduler::run()
+{
+    while (!m_Stopped) {
+        int waitMs = pump();
+        if (waitMs < 0) {
+            return;
+        }
+        if (waitMs > 0) {
+            // Woken early by a packet: as soon as it can, it is played at once.
+            std::unique_lock<std::mutex> lock(m_QueueLock);
+            m_QueueWake.wait_for(lock, std::chrono::milliseconds(waitMs),
+                                 [this]() { return m_Stopped.load() || !m_Queue.empty(); });
+        }
+    }
+}
+
+void AudioScheduler::stop()
+{
+    m_Stopped = true;
+    m_QueueWake.notify_all();
+    if (m_Thread.joinable()) {
+        m_Thread.join();
+    }
+    m_Running = false;
+    // The picture follows no plan of a stream that has stopped.
+    if (m_Plan) {
+        m_Together->clearPlan(m_Plan);
+    }
+}
+
+}

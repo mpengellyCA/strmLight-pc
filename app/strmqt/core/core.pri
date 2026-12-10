@@ -3,6 +3,7 @@
 INCLUDEPATH += $$PWD
 
 SOURCES += \
+    $$PWD/audioscheduler.cpp \
     $$PWD/certpin.cpp \
     $$PWD/discovery.cpp \
     $$PWD/firstrun.cpp \
@@ -21,6 +22,7 @@ SOURCES += \
     $$PWD/timeresponder.cpp
 
 HEADERS += \
+    $$PWD/audioscheduler.h \
     $$PWD/backoff.h \
     $$PWD/certpin.h \
     $$PWD/discovery.h \
