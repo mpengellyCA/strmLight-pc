@@ -58,6 +58,7 @@ build() { # dir, .pro, extra qmake args...
 }
 
 job_tests() {
+    "$ROOT/scripts/sync-vectors.sh" || return 1
     rm -rf "$BUILD/tests"
     build "$BUILD/tests" "$ROOT/tests/tests.pro" || return 1
     QT_QPA_PLATFORM=offscreen ./strmlight-tests

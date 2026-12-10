@@ -203,7 +203,7 @@ private slots:
     // are checked against.
     void matchesTheSharedVectors()
     {
-        QFile file(":/vectors/delay-moves.json");
+        QFile file(":/vectors/sync/delay-moves.json");
         QVERIFY(file.open(QIODevice::ReadOnly));
         QJsonArray cases = QJsonDocument::fromJson(file.readAll()).object().value("cases").toArray();
         QCOMPARE(cases.size(), 6);

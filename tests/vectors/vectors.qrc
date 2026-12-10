@@ -1,5 +1,13 @@
 <RCC>
     <qresource prefix="/vectors">
-        <file>delay-moves.json</file>
+        <file>sync/delay-moves.json</file>
+        <file>audio/flac-extra.json</file>
+        <file>audio/flac-16-44100-2.json</file>
+        <file>audio/flac-16-48000-2.json</file>
+        <file>audio/flac-24-48000-3.json</file>
+        <file>audio/flac-24-96000-2.json</file>
+        <file>audio/packets.json</file>
+        <file>audio/surround-frames.json</file>
+        <file>calibration/chirps.json</file>
     </qresource>
 </RCC>
