@@ -5,9 +5,11 @@ INCLUDEPATH += $$PWD
 
 SOURCES += \
     $$PWD/delaymove.cpp \
+    $$PWD/synctunables.cpp \
     $$PWD/timepacket.cpp
 
 HEADERS += \
     $$PWD/delaymove.h \
     $$PWD/monotonic.h \
+    $$PWD/synctunables.h \
     $$PWD/timepacket.h

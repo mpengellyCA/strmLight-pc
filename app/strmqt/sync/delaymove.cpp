@@ -1,4 +1,5 @@
 #include "delaymove.h"
+#include "synctunables.h"
 
 #include <QJsonValue>
 
@@ -8,8 +9,7 @@ namespace StrmQt {
 
 namespace {
 
-// The host's cap on the glide rate (SyncTunables::kMaxGlideRatePct).
-constexpr double kMaxRatePct = 3.0;
+constexpr double kMaxRatePct = SyncTunables::kMaxGlideRatePct;
 
 double clampedRate(double ratePct)
 {
