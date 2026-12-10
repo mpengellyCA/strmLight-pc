@@ -169,8 +169,18 @@ bool SyncVideoQueue::next(PDECODE_UNIT* du, bool block)
             else if (m_Hold->waitsForBase(now)) {
                 // The sound is at D and the picture's base not yet known:
                 // held, not shown ahead of the sound; looked at again as
-                // frames come (each one wakes this), for at most a second.
-                release = front.queuedNs + StrmQt::VideoHold::kBaseWaitNs;
+                // frames come (each one wakes this). A second from when the
+                // waiting began, and no longer: after it, at once, as with no
+                // plan (frames with no arrival time never give a base).
+                if (m_BaseWaitSince == 0) {
+                    m_BaseWaitSince = front.queuedNs;
+                }
+                if (now - m_BaseWaitSince < StrmQt::VideoHold::kBaseWaitNs) {
+                    release = m_BaseWaitSince + StrmQt::VideoHold::kBaseWaitNs;
+                }
+            }
+            else {
+                m_BaseWaitSince = 0;
             }
             if (release <= now) {
                 m_Out = std::move(m_Queue.front());

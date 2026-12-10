@@ -72,5 +72,7 @@ private:
     // After a frame could not be decoded, or some were dropped: frames are
     // let go until the next IDR frame.
     StrmQt::IdrWait m_IdrWait;
+    // When frames began to wait for the picture's base (0: not waiting).
+    int64_t m_BaseWaitSince = 0;
     bool m_Stopped = false;
 };

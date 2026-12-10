@@ -18,6 +18,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <functional>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -77,6 +79,9 @@ public:
         }
         framePosition = qint64(m_Played);
         heardNs = *m_Clock + m_Latency - qint64((m_Played - double(framePosition)) * 1e9 / RATE);
+        if (m_StampNoise) {
+            heardNs += m_StampNoise();
+        }
         return true;
     }
 
@@ -86,6 +91,8 @@ public:
 
     // The output's own delay changes (another device in the chain).
     void setLatency(qint64 latency) { m_Latency = latency; }
+    // Added to each timestamp's heard time (a jittery output).
+    void setStampNoise(std::function<qint64()> noise) { m_StampNoise = std::move(noise); }
     // Takes nothing until local time t, as a stream that has not begun.
     void startsAt(qint64 t) { m_StartsAt = t; }
     qint64 written() const { return m_Written; }
@@ -135,6 +142,7 @@ private:
 
     const qint64* m_Clock;
     qint64 m_Latency;
+    std::function<qint64()> m_StampNoise;
     qint64 m_SilentForNs = 0;
     qint64 m_StartsAt = 0;
     bool m_Started = false;
@@ -338,16 +346,64 @@ private slots:
         runUntil(8 * S);
         int jumps = m_Scheduler->jumps();
         m_Sink->setLatency(39 * MS); // 19 ms later: under jumpMs
-        // The step is seen within about half a second (frame 0 follows a
-        // reading over 4 ms off), and nudged out up to 4 frames a packet.
+        // The step is seen within about half a second (frame 0 follows two
+        // readings in a row over 4 ms off), and nudged out up to 4 frames a
+        // packet.
         runUntil(9500 * MS);
         auto [halfway, n1] = worstOff(*m_Sink, 9350 * MS, 300);
-        QVERIFY2(halfway < 5 * MS, qPrintable(QString("%1 ms off 1.5 s after").arg(halfway / 1e6)));
-        runUntil(10 * S);
+        QVERIFY2(halfway < 6 * MS, qPrintable(QString("%1 ms off 1.5 s after").arg(halfway / 1e6)));
+        runUntil(10200 * MS);
         QCOMPARE(m_Scheduler->jumps(), jumps);
-        auto [worst, count] = worstOff(*m_Sink, 9850 * MS, 300);
+        auto [worst, count] = worstOff(*m_Sink, 10050 * MS, 300);
         QVERIFY(count > 5'000);
-        QVERIFY2(worst < 1600'000, qPrintable(QString("%1 ms off 2 s after").arg(worst / 1e6)));
+        QVERIFY2(worst < 1600'000, qPrintable(QString("%1 ms off 2.2 s after").arg(worst / 1e6)));
+    }
+
+    // The most frames skipped (or the most times one is repeated) in a row,
+    // in what was heard from `from` on.
+    static int longestSplice(const FakeSink& sink, qint64 from)
+    {
+        int longest = 0;
+        int repeats = 0;
+        float last = 0;
+        for (const FakeSink::Heard& h : sink.heard()) {
+            if (h.at < from || h.value <= 0) {
+                last = 0;
+                continue;
+            }
+            if (last > 0) {
+                int step = int(std::lround(h.value - last));
+                repeats = step == 0 ? repeats + 1 : 0;
+                longest = std::max({longest, step - 1, repeats});
+            }
+            last = h.value;
+        }
+        return longest;
+    }
+
+    void aNudgeOfSeveralFramesIsSpreadThroughThePacket()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        m_Sink->setLatency(39 * MS); // late: frames left out
+        runUntil(11 * S);
+        QCOMPARE(longestSplice(*m_Sink, 8 * S), 1);
+        m_Sink->setLatency(21 * MS); // early: frames played again
+        runUntil(14 * S);
+        QCOMPARE(longestSplice(*m_Sink, 11 * S), 1);
+    }
+
+    void anOddTimestampIsJitterNotAStep()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        // Every fifth reading 6 ms late, alone: not followed as a step.
+        auto readings = std::make_shared<int>(0);
+        m_Sink->setStampNoise([readings]() { return ++*readings % 5 == 0 ? 6 * MS : 0; });
+        runUntil(12 * S);
+        auto [worst, count] = worstOff(*m_Sink, 8 * S, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 1500'000, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
 
     void theHostCanKeepNudgesToAFrameAPacket()

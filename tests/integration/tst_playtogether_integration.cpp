@@ -366,6 +366,17 @@ private slots:
         }
         // Still shown, not frozen.
         QVERIFY2(late > 50, qPrintable(QString::number(late)));
+        // And once the second is up, at once: not a second behind for good.
+        int after = 0;
+        for (auto [rtp, shownAt] : decoder.shown()) {
+            qint64 arrived = stream.arrivedNs(rtp);
+            if (arrived >= atD + 1500 * MS) {
+                QVERIFY2(shownAt - arrived < 50 * MS,
+                         qPrintable(QString("frame %1 held %2 ms").arg(rtp / 1500).arg((shownAt - arrived) / 1e6)));
+                after++;
+            }
+        }
+        QVERIFY(after > 30);
     }
 
     void withNoPlanThePictureGoesAtOnce()

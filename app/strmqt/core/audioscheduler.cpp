@@ -298,22 +298,29 @@ int AudioScheduler::pump()
     m_Together->setErrorNs(jround(m_SmoothedErrorNs));
     int nudge = MediaSchedule::correction(jround(m_SmoothedErrorNs), m_Rate, jumpNs, tunables.nudgeMaxFrames);
     qint64 frameNs = 1'000'000'000LL / m_Rate;
-    if (nudge > 0) {
-        // A little late: a few frames left out (never the packet's last).
-        int skip = std::min(nudge, frames - m_Frame - 1);
-        if (skip > 0) {
-            m_Nudges += skip;
-            m_Frame += skip;
-            m_SmoothedErrorNs -= double(frameNs) * skip;
+    if (nudge != 0) {
+        // A little late: a few frames left out (never the packet's last); a
+        // little early: a few played again. Spread through the packet, one
+        // at a time, not side by side.
+        int count = nudge > 0 ? std::min(nudge, frames - m_Frame - 1) : -nudge;
+        if (count > 0) {
+            int played = frames - m_Frame - (nudge > 0 ? count : 0);
+            int piece = std::max(1, played / (count + 1));
+            for (int i = 0; i < count && m_Frame < frames - 1; i++) {
+                int n = std::min(piece, frames - 1 - m_Frame);
+                play(*m_Packet, m_Frame, n, speed);
+                m_Frame += n;
+                if (nudge > 0) {
+                    m_Frame++;
+                    m_SmoothedErrorNs -= double(frameNs);
+                }
+                else {
+                    play(*m_Packet, m_Frame - 1, 1, speed);
+                    m_SmoothedErrorNs += double(frameNs);
+                }
+                m_Nudges++;
+            }
         }
-    }
-    else if (nudge < 0) {
-        // A little early: a frame played again, a few times.
-        m_Nudges += -nudge;
-        for (int i = 0; i < -nudge; i++) {
-            play(*m_Packet, m_Frame, 1, speed);
-        }
-        m_SmoothedErrorNs += double(frameNs) * -nudge;
     }
     play(*m_Packet, m_Frame, frames - m_Frame, speed);
     m_Packet.reset();
@@ -475,16 +482,20 @@ std::optional<qint64> AudioScheduler::playTimeOfNextWrite(qint64 now)
                 // A gap in what was heard, or the first reading.
                 m_FrameZeroNs = reading;
                 m_FollowingStep = false;
+                m_StepSide = 0;
                 m_HaveFrameZero = true;
             }
             else {
                 double off = reading - m_FrameZeroNs;
-                if (std::abs(off) > kFrameZeroStepNs) {
+                int side = std::abs(off) > kFrameZeroStepNs ? (off > 0 ? 1 : -1) : 0;
+                // Two readings in a row off the same way are a step; one is jitter.
+                if (side != 0 && side == m_StepSide) {
                     m_FollowingStep = true;
                 }
                 else if (std::abs(off) < kFrameZeroSettledNs) {
                     m_FollowingStep = false;
                 }
+                m_StepSide = side;
                 m_FrameZeroNs += off * (m_FollowingStep ? kFrameZeroStepSmoothing : kFrameZeroSmoothing);
             }
         }

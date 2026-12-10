@@ -59,8 +59,9 @@ public:
     static constexpr qint64 kSlackNs = 2'000'000LL;
     // How much of each timestamp reading (5 a second) goes into frame 0's time.
     static constexpr double kFrameZeroSmoothing = 0.1;
-    // A reading this far off is a step in the output's delay, not jitter:
-    // half of each reading goes in until one is within kFrameZeroSettledNs,
+    // Two readings in a row this far off the same way are a step in the
+    // output's delay, not jitter: half of each reading goes in until one is
+    // within kFrameZeroSettledNs,
     // so the step is seen in about half a second rather than several.
     static constexpr double kFrameZeroStepNs = 4e6;
     static constexpr double kFrameZeroSettledNs = 1e6;
@@ -181,6 +182,8 @@ private:
     // When frame 0 would be heard, from the sink's timestamps, smoothed.
     double m_FrameZeroNs = 0;
     bool m_FollowingStep = false;
+    // The way the last reading was more than kFrameZeroStepNs off (0: not).
+    int m_StepSide = 0;
     bool m_HaveFrameZero = false;
     qint64 m_StampReadAt = 0;
     int m_Underruns = 0;
