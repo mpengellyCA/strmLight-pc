@@ -126,6 +126,7 @@ void SyncVideoQueue::pull()
         }
         held->du.bufferList = held->entries.empty() ? nullptr : &held->entries[0];
         held->rtpNs = m_Hold->arrived(du->rtpTimestamp, du->frameNumber, receivedNs(du->receiveTimeUs));
+        held->queuedNs = StrmQt::nowNs();
         LiCompleteVideoFrame(handle, DR_OK);
 
         bool askIdr = false;
@@ -159,8 +160,18 @@ bool SyncVideoQueue::next(PDECODE_UNIT* du, bool block)
         m_Hold->report(now);
         qint64 waitNs = -1;
         if (!m_Queue.empty()) {
-            std::optional<qint64> due = m_Hold->dueNs(m_Queue.front()->rtpNs, now);
-            qint64 release = due ? StrmQt::VideoHold::releaseAtNs(*due) : now;
+            const Held& front = *m_Queue.front();
+            std::optional<qint64> due = m_Hold->dueNs(front.rtpNs, now);
+            qint64 release = now;
+            if (due) {
+                release = StrmQt::VideoHold::releaseAtNs(*due);
+            }
+            else if (m_Hold->waitsForBase(now)) {
+                // The sound is at D and the picture's base not yet known:
+                // held, not shown ahead of the sound; looked at again as
+                // frames come (each one wakes this), for at most a second.
+                release = front.queuedNs + StrmQt::VideoHold::kBaseWaitNs;
+            }
             if (release <= now) {
                 m_Out = std::move(m_Queue.front());
                 m_Queue.pop_front();

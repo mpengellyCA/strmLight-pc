@@ -56,6 +56,8 @@ private:
         std::vector<std::vector<char>> buffers;
         std::vector<LENTRY> entries;
         int64_t rtpNs;
+        // When it was taken from common-c (nowNs).
+        int64_t queuedNs;
     };
 
     void pull();

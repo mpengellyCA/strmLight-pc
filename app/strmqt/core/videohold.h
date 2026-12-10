@@ -37,6 +37,13 @@ public:
     static constexpr qint64 kDecodeNs = 40'000'000LL;
     // Four seconds of 60 fps: more than any D.
     static constexpr int kQueue = 240;
+    // Frames before the picture's schedule has its base: a quarter second at
+    // 60 fps, so it is known before the sound is at D (about 0.35 s). Fewer
+    // than the sound's 50 packets; the base is refined as more arrive.
+    static constexpr int kMinFrames = 15;
+    // The longest a frame waits for that base while the sound is at D (a
+    // stream whose frames say no arrival time never gets one).
+    static constexpr qint64 kBaseWaitNs = 1'000'000'000LL;
 
     // `together` gives the plan the sound plays by and takes the latency; it
     // must outlive this.
@@ -54,6 +61,9 @@ public:
     std::optional<qint64> dueNs(qint64 rtpNs, qint64 nowNs) const;
     // When a frame due at dueNs goes to the decoder.
     static qint64 releaseAtNs(qint64 dueNs) { return dueNs - kLeadNs; }
+    // The sound plays at D but the picture's base is not known yet: a frame
+    // is held (up to kBaseWaitNs) rather than shown ahead of the sound.
+    bool waitsForBase(qint64 nowNs) const;
     // The picture's latency, for the host's status, once a second.
     void report(qint64 nowNs);
 

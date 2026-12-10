@@ -17,8 +17,8 @@ qint64 floorDiv(qint64 a, qint64 b)
 
 }
 
-MediaSchedule::MediaSchedule(int reportWindowS)
-    : m_ArrivalsQ(reportWindowS), m_ReportWindowS(reportWindowS)
+MediaSchedule::MediaSchedule(int reportWindowS, int minArrivals)
+    : m_MinArrivals(std::max(1, minArrivals)), m_ArrivalsQ(reportWindowS), m_ReportWindowS(reportWindowS)
 {
     std::fill(std::begin(m_SliceId), std::end(m_SliceId), std::numeric_limits<qint64>::min());
 }
@@ -73,7 +73,7 @@ std::optional<qint64> MediaSchedule::baseNs(qint64 localNowNs) const
 
 std::optional<qint64> MediaSchedule::baseLocked(qint64 localNowNs) const
 {
-    if (m_Arrivals < kMinArrivals) {
+    if (m_Arrivals < m_MinArrivals) {
         return std::nullopt;
     }
     qint64 now = floorDiv(localNowNs, kSliceNs);

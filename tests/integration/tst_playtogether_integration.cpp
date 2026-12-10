@@ -9,7 +9,6 @@
 
 #include "audioscheduler.h"
 #include "certpin.h"
-#include "mediaschedule.h"
 #include "monotonic.h"
 #include "playtogether.h"
 #include "syncedaudio.h"
@@ -48,7 +47,7 @@ QByteArray answerAt(int delayMs)
 class Stream
 {
 public:
-    explicit Stream(bool video) : m_Video(video) {}
+    explicit Stream(bool video, bool frameTimes = true) : m_Video(video), m_FrameTimes(frameTimes) {}
     ~Stream() { stop(); }
 
     void start(SyncedAudioRenderer* renderer)
@@ -99,7 +98,7 @@ private:
                     m_FrameArrived[rtp] = nowNs();
                 }
                 FakeLimelight::pushFrame(rtp, frame + 1, frame % 120 == 0 ? FRAME_TYPE_IDR : FRAME_TYPE_PFRAME,
-                                         LiGetMicroseconds(), QByteArray(64, char(frame)));
+                                         m_FrameTimes ? LiGetMicroseconds() : 0, QByteArray(64, char(frame)));
                 frame++;
                 continue;
             }
@@ -121,6 +120,7 @@ private:
     }
 
     bool m_Video;
+    bool m_FrameTimes;
     std::thread m_Thread;
     std::atomic<bool> m_Quit{false};
     std::atomic<bool> m_Failed{false};
@@ -312,21 +312,60 @@ private slots:
             counted++;
         }
         QVERIFY2(counted > 50, qPrintable(QString::number(counted)));
-        // From when the sound is at D and the picture's own schedule has its
-        // base (MediaSchedule::kMinArrivals frames), no frame goes to the
-        // decoder sooner than the lead before it is due (the decoder is idle
-        // at first). Before that base the picture goes at once, as Android's.
+        // From when the sound is at D, no frame goes to the decoder sooner
+        // than the lead before it is due (the decoder is idle at first), and
+        // none is shown ahead of the sound.
         qint64 soonest = std::numeric_limits<qint64>::max();
         for (auto [rtp, takenAt] : decoder.taken()) {
             qint64 arrived = stream.arrivedNs(rtp);
-            if (arrived >= atD && int(rtp / 1500) >= MediaSchedule::kMinArrivals) {
+            if (arrived >= atD) {
                 soonest = std::min(soonest, takenAt - arrived);
             }
         }
         qint64 lead = VideoHold::kLeadNs;
         QVERIFY2(soonest > D_MS * MS - lead - 30 * MS,
                  qPrintable(QString("a frame went to the decoder %1 ms after it arrived").arg(soonest / 1e6)));
+        for (auto [rtp, shownAt] : decoder.shown()) {
+            qint64 arrived = stream.arrivedNs(rtp);
+            if (arrived >= atD) {
+                QVERIFY2(shownAt - arrived > D_MS * MS - 30 * MS,
+                         qPrintable(QString("frame %1 shown %2 ms after it arrived").arg(rtp / 1500).arg((shownAt - arrived) / 1e6)));
+            }
+        }
         QVERIFY2(worst < 30 * MS, qPrintable(QString("a picture %1 ms off D").arg(worst / 1e6)));
+    }
+
+    void framesWithNoArrivalTimeAreHeldAtMostASecond()
+    {
+        if (!PrivatePipeWire::isolated()) {
+            QSKIP("no private PipeWire");
+        }
+        m_PipeWire = std::make_unique<PrivatePipeWire>();
+        QString why;
+        QVERIFY2(m_PipeWire->start(&why), qPrintable(why));
+        std::shared_ptr<SyncVideoQueue> queue = SyncVideoQueue::forActiveSession();
+        Decoder decoder(queue);
+        auto audio = renderer();
+        QVERIFY(audio);
+        // The picture's frames say no arrival time: its base is never known.
+        Stream stream(true, false);
+        stream.start(audio.get());
+        QTRY_VERIFY_WITH_TIMEOUT(scheduler()->playingAtD(), 6000);
+        qint64 atD = nowNs();
+        QTest::qWait(2500);
+        stream.stop();
+        decoder.stop();
+        int late = 0;
+        for (auto [rtp, shownAt] : decoder.shown()) {
+            qint64 arrived = stream.arrivedNs(rtp);
+            if (arrived >= atD) {
+                QVERIFY2(shownAt - arrived < 1100 * MS,
+                         qPrintable(QString("frame %1 held %2 ms").arg(rtp / 1500).arg((shownAt - arrived) / 1e6)));
+                late++;
+            }
+        }
+        // Still shown, not frozen.
+        QVERIFY2(late > 50, qPrintable(QString::number(late)));
     }
 
     void withNoPlanThePictureGoesAtOnce()

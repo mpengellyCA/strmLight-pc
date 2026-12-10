@@ -46,7 +46,9 @@ public:
     static constexpr qint64 kNudgeStepNs = 2'500'000;
 
     // reportWindowS is how many seconds latePercentilesNs looks back over.
-    explicit MediaSchedule(int reportWindowS = 30);
+    // minArrivals: arrivals before the base is trusted (the sound's 50
+    // packets are a quarter second; the picture's frames come slower).
+    explicit MediaSchedule(int reportWindowS = 30, int minArrivals = kMinArrivals);
 
     int reportWindowS() const { return m_ReportWindowS.load(); }
     // A new report window, as the host's tunables change it; the samples it
@@ -93,6 +95,7 @@ private:
     qint64 m_Least[kSlices] = {};
     qint64 m_Most[kSlices] = {};
     int m_Arrivals = 0;
+    int m_MinArrivals;
     qint64 m_FirstArrivalNs = 0;
 
     LatencyStats m_ArrivalsQ;

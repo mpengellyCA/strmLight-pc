@@ -708,6 +708,40 @@ private slots:
         QVERIFY(!hold.dueNs(MediaSchedule::videoNs(1500), 3 * S));
     }
 
+    void aFrameIsDueOnceAQuarterSecondOfFramesHasArrived()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        qint64 now = 0;
+        for (int n = 0; n < VideoHold::kMinFrames; n++) {
+            now = 9 * S + qint64(n) * 16'666'667LL;
+            QVERIFY(!hold.dueNs(MediaSchedule::videoNs(n * 1500), now) || n == VideoHold::kMinFrames - 1);
+            hold.arrived(uint32_t(n * 1500), n, now);
+        }
+        // 15 frames, a quarter second at 60 fps: before the sound is at D.
+        QCOMPARE(VideoHold::kMinFrames, 15);
+        QVERIFY(hold.dueNs(MediaSchedule::videoNs(0), now));
+    }
+
+    void withTheSoundAtDAFrameIsHeldUntilThePictureHasItsBase()
+    {
+        VideoHold hold(m_Together.get(), fakeClock());
+        hold.arrived(0, 0, 3 * S);
+        // No plan: nothing waits.
+        QVERIFY(!hold.waitsForBase(3 * S));
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        // The sound at D, the picture's base not yet known: held, not shown ahead.
+        QVERIFY(hold.waitsForBase(8 * S));
+        for (int n = 1; n < VideoHold::kMinFrames; n++) {
+            hold.arrived(uint32_t(n * 1500), n, 8 * S + qint64(n) * 16'666'667LL);
+        }
+        QVERIFY(!hold.waitsForBase(8300 * MS));
+        // Never held longer than this, from when it came.
+        QCOMPARE(VideoHold::kBaseWaitNs, S);
+    }
+
     void the90kTimestampUnwraps()
     {
         VideoHold hold(m_Together.get(), fakeClock());
