@@ -296,19 +296,24 @@ int AudioScheduler::pump()
     m_SmoothedErrorNs += (double(error) - m_SmoothedErrorNs) * kSmoothing;
     m_SmoothedErrorMsShown = m_SmoothedErrorNs / 1e6;
     m_Together->setErrorNs(jround(m_SmoothedErrorNs));
-    int nudge = MediaSchedule::correction(jround(m_SmoothedErrorNs), m_Rate, jumpNs);
+    int nudge = MediaSchedule::correction(jround(m_SmoothedErrorNs), m_Rate, jumpNs, tunables.nudgeMaxFrames);
     qint64 frameNs = 1'000'000'000LL / m_Rate;
-    if (nudge > 0 && m_Frame + 1 < frames) {
-        // A little late: one frame left out.
-        m_Nudges++;
-        m_Frame++;
-        m_SmoothedErrorNs -= double(frameNs);
+    if (nudge > 0) {
+        // A little late: a few frames left out (never the packet's last).
+        int skip = std::min(nudge, frames - m_Frame - 1);
+        if (skip > 0) {
+            m_Nudges += skip;
+            m_Frame += skip;
+            m_SmoothedErrorNs -= double(frameNs) * skip;
+        }
     }
     else if (nudge < 0) {
-        // A little early: one frame twice.
-        m_Nudges++;
-        play(*m_Packet, m_Frame, 1, speed);
-        m_SmoothedErrorNs += double(frameNs);
+        // A little early: a frame played again, a few times.
+        m_Nudges += -nudge;
+        for (int i = 0; i < -nudge; i++) {
+            play(*m_Packet, m_Frame, 1, speed);
+        }
+        m_SmoothedErrorNs += double(frameNs) * -nudge;
     }
     play(*m_Packet, m_Frame, frames - m_Frame, speed);
     m_Packet.reset();
@@ -469,10 +474,18 @@ std::optional<qint64> AudioScheduler::playTimeOfNextWrite(qint64 now)
             if (!m_HaveFrameZero || underran || std::abs(reading - m_FrameZeroNs) > kFrameZeroJumpNs) {
                 // A gap in what was heard, or the first reading.
                 m_FrameZeroNs = reading;
+                m_FollowingStep = false;
                 m_HaveFrameZero = true;
             }
             else {
-                m_FrameZeroNs += (reading - m_FrameZeroNs) * kFrameZeroSmoothing;
+                double off = reading - m_FrameZeroNs;
+                if (std::abs(off) > kFrameZeroStepNs) {
+                    m_FollowingStep = true;
+                }
+                else if (std::abs(off) < kFrameZeroSettledNs) {
+                    m_FollowingStep = false;
+                }
+                m_FrameZeroNs += off * (m_FollowingStep ? kFrameZeroStepSmoothing : kFrameZeroSmoothing);
             }
         }
     }

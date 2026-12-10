@@ -302,6 +302,16 @@ private slots:
         QCOMPARE(d.reportWindowS, 30);
     }
 
+    void theNudgeLimitIsTheHosts()
+    {
+        QCOMPARE(SyncTunables::defaults().nudgeMaxFrames, 4);
+        QCOMPARE(SyncTunables::fromJson(QJsonObject{{"nudgeMaxFrames", 1.0}}).nudgeMaxFrames, 1);
+        QCOMPARE(SyncTunables::fromJson(QJsonObject{{"nudgeMaxFrames", 8.0}}).nudgeMaxFrames, 8);
+        QCOMPARE(SyncTunables::fromJson(QJsonObject{{"nudgeMaxFrames", 0.0}}).nudgeMaxFrames, 1);
+        QCOMPARE(SyncTunables::fromJson(QJsonObject{{"nudgeMaxFrames", 99.0}}).nudgeMaxFrames, 16);
+        QCOMPARE(SyncTunables::fromJson(QJsonObject{{"nudgeMaxFrames", "many"}}).nudgeMaxFrames, 4);
+    }
+
     void delayCapIs1500()
     {
         QJsonObject m{{"aheadMs", 9000.0}, {"jumpMs", -5.0}, {"glideRatePct", 7.0}, {"joinTimeoutS", 12.0}};
@@ -1070,6 +1080,23 @@ private slots:
         // jumpMs 0 does not make every wobble a jump.
         QCOMPARE(MediaSchedule::correction(MS + MS / 2, 48000, 0), 1);
         QCOMPARE(MediaSchedule::correction(MS / 2, 48000, 0), 0);
+    }
+
+    void underTheJumpNudgesGrowWithTheError()
+    {
+        // A frame per 2.5 ms of error, at most maxNudge: 20 ms settles in
+        // about 1.5 s rather than 5 s at a frame a packet.
+        QCOMPARE(MediaSchedule::correction(2 * MS, 48000, 20 * MS, 4), 1);
+        QCOMPARE(MediaSchedule::correction(3 * MS, 48000, 20 * MS, 4), 2);
+        QCOMPARE(MediaSchedule::correction(7 * MS, 48000, 20 * MS, 4), 3);
+        QCOMPARE(MediaSchedule::correction(10 * MS, 48000, 20 * MS, 4), 4);
+        QCOMPARE(MediaSchedule::correction(19 * MS, 48000, 20 * MS, 4), 4);
+        QCOMPARE(MediaSchedule::correction(-10 * MS, 48000, 20 * MS, 4), -4);
+        QCOMPARE(MediaSchedule::correction(MS / 2, 48000, 20 * MS, 4), 0);
+        // At or past the jump, all at once, as before.
+        QCOMPARE(MediaSchedule::correction(20 * MS, 48000, 20 * MS, 4), 960);
+        // maxNudge 1 is a frame a packet (Android's).
+        QCOMPARE(MediaSchedule::correction(10 * MS, 48000, 20 * MS, 1), 1);
     }
 
     void theScheduleTakesANewReportWindow()

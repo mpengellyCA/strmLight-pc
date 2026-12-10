@@ -77,6 +77,7 @@ SyncTunables SyncTunables::fromJson(const QJsonObject& json)
     t.reportWindowS = std::min(kMaxReportWindowS, windowS(json.value("reportWindowS"), d.reportWindowS));
     t.driftMaxPpm = clamped(json.value("driftMaxPpm"), d.driftMaxPpm, 0, 1000);
     t.nackMarginMs = clamped(json.value("nackMarginMs"), d.nackMarginMs, 5, 200);
+    t.nudgeMaxFrames = clamped(json.value("nudgeMaxFrames"), d.nudgeMaxFrames, 1, 16);
     t.concealGuardMs = clamped(json.value("concealGuardMs"), d.concealGuardMs, 0, 50);
     t.ptClock = clamped(json.value("ptClock"), d.ptClock, 0, 2);
     t.ptWrap = clamped(json.value("ptWrap"), d.ptWrap, 0, 2);

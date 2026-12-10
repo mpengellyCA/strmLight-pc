@@ -149,7 +149,7 @@ qint64 MediaSchedule::videoNs(qint64 unwrapped)
     return unwrapped * 1'000'000LL / 90;
 }
 
-int MediaSchedule::correction(qint64 errorNs, int sampleRate, qint64 jumpNs)
+int MediaSchedule::correction(qint64 errorNs, int sampleRate, qint64 jumpNs, int maxNudge)
 {
     // Called once a packet, with the error smoothed over packets for the
     // small corrections; see AudioScheduler.
@@ -158,7 +158,9 @@ int MediaSchedule::correction(qint64 errorNs, int sampleRate, qint64 jumpNs)
         return 0;
     }
     if (abs < std::max(jumpNs, 2 * kDeadbandNs)) {
-        return errorNs > 0 ? 1 : -1;
+        // A frame per kNudgeStepNs begun: 2 ms is 1, 3 ms is 2, 10 ms is 4.
+        qint64 frames = std::min<qint64>(std::max(1, maxNudge), 1 + abs / kNudgeStepNs);
+        return int(errorNs > 0 ? frames : -frames);
     }
     return int(errorNs * sampleRate / 1'000'000'000LL);
 }

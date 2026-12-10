@@ -41,6 +41,9 @@ public:
     // Off by this much or more, the error is taken out at once, not a frame
     // at a time.
     static constexpr qint64 kJumpNs = 20'000'000;
+    // Under the jump, a frame skipped or repeated a packet per this much error
+    // (up to the host's nudgeMaxFrames).
+    static constexpr qint64 kNudgeStepNs = 2'500'000;
 
     // reportWindowS is how many seconds latePercentilesNs looks back over.
     explicit MediaSchedule(int reportWindowS = 30);
@@ -77,8 +80,9 @@ public:
     static qint64 videoNs(qint64 unwrapped);
     // Before writing the next sample, which would play errorNs after it is
     // due (before, when negative): frames to skip (positive) or add
-    // (negative). Small errors go a frame at a time; large ones at once.
-    static int correction(qint64 errorNs, int sampleRate, qint64 jumpNs = kJumpNs);
+    // (negative). Errors under the jump go a few frames a packet (a frame per
+    // kNudgeStepNs, at most maxNudge); large ones at once.
+    static int correction(qint64 errorNs, int sampleRate, qint64 jumpNs = kJumpNs, int maxNudge = 1);
 
 private:
     std::optional<qint64> baseLocked(qint64 localNowNs) const;

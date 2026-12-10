@@ -148,11 +148,11 @@ private:
     std::vector<bool> m_Mutes;
 };
 
-QByteArray answerFor(int fromMs, int toMs, qint64 atHostNs)
+QByteArray answerFor(int fromMs, int toMs, qint64 atHostNs, const char* more = "")
 {
-    return QString("{\"delayMs\":%2,\"tvs\":2,\"synced\":true,\"playing\":true,"
+    return QString("{\"delayMs\":%2,\"tvs\":2,\"synced\":true,\"playing\":true%4,"
                    "\"move\":{\"fromMs\":%1,\"toMs\":%2,\"atHostNs\":\"%3\",\"ratePct\":3.0}}")
-            .arg(fromMs).arg(toMs).arg(atHostNs).toUtf8();
+            .arg(fromMs).arg(toMs).arg(atHostNs).arg(more).toUtf8();
 }
 
 }
@@ -330,6 +330,39 @@ private slots:
         auto [worst, count] = worstOff(*m_Sink, 14 * S, 300);
         QVERIFY(count > 50'000);
         QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void aStepUnderTheJumpSettlesInAboutTwoSeconds()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(8 * S);
+        int jumps = m_Scheduler->jumps();
+        m_Sink->setLatency(39 * MS); // 19 ms later: under jumpMs
+        // The step is seen within about half a second (frame 0 follows a
+        // reading over 4 ms off), and nudged out up to 4 frames a packet.
+        runUntil(9500 * MS);
+        auto [halfway, n1] = worstOff(*m_Sink, 9350 * MS, 300);
+        QVERIFY2(halfway < 5 * MS, qPrintable(QString("%1 ms off 1.5 s after").arg(halfway / 1e6)));
+        runUntil(10 * S);
+        QCOMPARE(m_Scheduler->jumps(), jumps);
+        auto [worst, count] = worstOff(*m_Sink, 9850 * MS, 300);
+        QVERIFY(count > 5'000);
+        QVERIFY2(worst < 1600'000, qPrintable(QString("%1 ms off 2 s after").arg(worst / 1e6)));
+    }
+
+    void theHostCanKeepNudgesToAFrameAPacket()
+    {
+        answer(answerFor(300, 300, 0, ",\"tunables\":{\"nudgeMaxFrames\":1}"));
+        runUntil(8 * S);
+        m_Sink->setLatency(39 * MS);
+        // A frame a packet: about 4 ms a second, so still well off at 2 s.
+        runUntil(10 * S);
+        auto [worst, count] = worstOff(*m_Sink, 9850 * MS, 300);
+        QVERIFY2(worst > 8 * MS, qPrintable(QString("%1 ms off 2 s after").arg(worst / 1e6)));
+        // And settled all the same.
+        runUntil(14 * S);
+        auto [later, n] = worstOff(*m_Sink, 13850 * MS, 300);
+        QVERIFY2(later < 1600'000, qPrintable(QString("%1 ms off 6 s after").arg(later / 1e6)));
     }
 
     void earlyByMoreThanTheJumpPlaysSilence()

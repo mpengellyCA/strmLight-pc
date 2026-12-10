@@ -19,6 +19,9 @@ struct SyncTunables
     double glideRatePct = kMaxGlideRatePct;
     int aheadMs = 60;
     int jumpMs = 20;
+    // Under jumpMs, the most frames one packet skips or repeats (1..16): a
+    // frame per 2.5 ms of error. 1 is a frame a packet, ~4 ms a second.
+    int nudgeMaxFrames = 4;
     int joinTimeoutS = 30;
     int reportWindowS = 30;
     // The most DriftTrim may bend this player's rate, in ppm (0..1000).
