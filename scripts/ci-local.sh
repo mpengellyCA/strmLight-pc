@@ -75,7 +75,8 @@ job_app() {
         rm -rf "$BUILD/app" "$BUILD/app-nopipewire"
     fi
     build "$BUILD/app" "$ROOT/moonlight-qt.pro" || return 1
-    grep -q "PipeWire audio for Play together enabled" "$BUILD/app/qmake.log" "$BUILD/app/make.log" \
+    # The app's own Makefile says (qmake's message only shows when it is made).
+    grep -q -- "-DHAVE_PIPEWIRE" "$BUILD/app/app/Makefile.Release" \
         || { echo "ci-local: the app was built without PipeWire"; return 1; }
     build "$BUILD/app-nopipewire" "$ROOT/moonlight-qt.pro" CONFIG+=disable-pipewire || return 1
 }
