@@ -4,6 +4,7 @@
 #include <QJsonValue>
 
 #include <cmath>
+#include <limits>
 
 namespace StrmQt {
 
@@ -51,7 +52,12 @@ qint64 DelayMove::endHostNs() const
         return m_AtHostNs;
     }
     double k = std::abs(slopeOf());
-    return m_AtHostNs + std::llround(std::abs(double(m_ToMs) - m_FromMs) * 1e6 / k);
+    qint64 length = std::llround(std::abs(double(m_ToMs) - m_FromMs) * 1e6 / k);
+    // Saturates rather than overflow for a move at the very end of time.
+    if (m_AtHostNs > std::numeric_limits<qint64>::max() - length) {
+        return std::numeric_limits<qint64>::max();
+    }
+    return m_AtHostNs + length;
 }
 
 bool DelayMove::gliding(qint64 hostNs) const

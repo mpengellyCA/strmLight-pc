@@ -159,6 +159,19 @@ private slots:
         QCOMPARE(move->atHostNs(), 9223372036854775000LL);
     }
 
+    // A move near either end of the int64 range must not overflow: endHostNs
+    // saturates, and the delay is still the line's.
+    void extremeAtHostNsDoNotOverflow()
+    {
+        DelayMove late(0, 100, std::numeric_limits<qint64>::max() - 1000, 3.0);
+        QVERIFY(late.endHostNs() >= late.atHostNs());
+        QCOMPARE(late.delayAtMs(0), 0.0);
+        QVERIFY(late.gliding(std::numeric_limits<qint64>::max() - 10));
+        DelayMove early(0, 100, std::numeric_limits<qint64>::min() + 1000, 3.0);
+        QCOMPARE(early.delayAtMs(5'000'000'000LL), 100.0);
+        QCOMPARE(early.speedAt(5'000'000'000LL), 1.0);
+    }
+
     void aMoveNeedsFromAndTo()
     {
         QVERIFY(!DelayMove::fromJson(QJsonObject{{"toMs", 10}, {"atHostNs", "1"}}));

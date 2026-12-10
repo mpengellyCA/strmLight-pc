@@ -7,8 +7,8 @@
 #include <QRandomGenerator>
 #include <QUdpSocket>
 
-#include <condition_variable>
-#include <mutex>
+#include <future>
+#include <memory>
 
 namespace StrmQt {
 
@@ -42,23 +42,18 @@ bool TimeResponder::start()
     if (m_Thread.joinable() || m_Stopped) {
         return false;
     }
-    // The socket is bound here, so a port in use fails start(), and is moved
-    // to the thread that answers on it.
-    std::mutex mutex;
-    std::condition_variable ready;
-    int result = 0; // 0 waiting, 1 listening, -1 failed
-    m_Thread = std::thread([this, &mutex, &ready, &result]() {
+    // The socket is bound on the thread that answers on it; start() waits
+    // for the bind, so a port in use fails start().
+    auto bound = std::make_shared<std::promise<bool>>();
+    std::future<bool> listening = bound->get_future();
+    m_Thread = std::thread([this, bound]() {
         QUdpSocket socket;
         bool ok = socket.bind(QHostAddress::Any, m_Port);
         if (!ok) {
             qWarning() << "StrmQt time answers: cannot listen on UDP" << m_Port << ":" << socket.errorString();
         }
         m_BoundPort = ok ? socket.localPort() : 0;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            result = ok ? 1 : -1;
-        }
-        ready.notify_all();
+        bound->set_value(ok);
         if (!ok) {
             return;
         }
@@ -69,7 +64,7 @@ bool TimeResponder::start()
         };
         QHash<QString, Count> perSender;
         while (!m_Stopped) {
-            if (!socket.hasPendingDatagrams() && !socket.waitForReadyRead(250)) {
+            if (!socket.hasPendingDatagrams() && !socket.waitForReadyRead(50)) {
                 continue;
             }
             QByteArray data(TimePacket::kSize + 1, '\0');
@@ -100,9 +95,7 @@ bool TimeResponder::start()
             socket.writeDatagram(TimePacket::reply(*request, t2, nowNs(), clockId()), sender, senderPort);
         }
     });
-    std::unique_lock<std::mutex> lock(mutex);
-    ready.wait(lock, [&]() { return result != 0; });
-    if (result < 0) {
+    if (!listening.get()) {
         m_Thread.join();
         return false;
     }

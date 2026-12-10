@@ -33,7 +33,7 @@ public:
 
     // Listens and answers; false when it cannot listen on the port.
     bool start();
-    // Stops answering and waits for the thread (at most a quarter second).
+    // Stops answering and waits for the thread (at most 50 ms).
     void stop();
     // The port it listens on, once started (the one picked, for port 0).
     quint16 port() const { return m_BoundPort; }

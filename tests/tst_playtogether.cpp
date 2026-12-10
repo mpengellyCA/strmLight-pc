@@ -230,6 +230,18 @@ private slots:
         QCOMPARE(negative->move.ratePct(), 3.0);
     }
 
+    // The host's CLOCK_MONOTONIC is never negative: a move before 0 is
+    // garbage, and the answer is not taken.
+    void aMoveBeforeTheHostsClockBeganIsRejected()
+    {
+        QVERIFY(!PlayTogether::answer(
+                "{\"delayMs\":100,\"move\":{\"fromMs\":0,\"toMs\":100,\"atHostNs\":\"-9223372036854775000\"}}"));
+        auto prev = PlayTogether::answer(
+                "{\"delayMs\":100,\"prev\":{\"fromMs\":0,\"toMs\":100,\"atHostNs\":\"-5\"}}");
+        QVERIFY(prev);
+        QVERIFY(!prev->prev);
+    }
+
     void keepsTheLastMoveFor30sOfSilenceThenHoldsZero()
     {
         m_Server->setSyncAnswer(answerWith(""));

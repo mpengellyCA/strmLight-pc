@@ -59,7 +59,8 @@ void signedNumber(QByteArray& b, const char* key, double v)
 std::optional<DelayMove> moveOf(const QJsonValue& value)
 {
     auto move = DelayMove::fromJson(value.toObject());
-    if (!move || move->fromMs() < 0 || move->toMs() < 0 || move->fromMs() > SyncTunables::kMaxDelayMs
+    // The host's CLOCK_MONOTONIC is never negative.
+    if (!move || move->atHostNs() < 0 || move->fromMs() < 0 || move->toMs() < 0 || move->fromMs() > SyncTunables::kMaxDelayMs
         || move->toMs() > SyncTunables::kMaxDelayMs) {
         return std::nullopt;
     }

@@ -283,6 +283,54 @@ private slots:
 
     // --- Beyond the Android tests ---
 
+    // Only the clock asked answers: a reply from any other address or port,
+    // even with the right sequence, is not taken (Java's connected socket).
+    void aReplyFromAnotherSocketIsNotTaken()
+    {
+        QUdpSocket asked;
+        QVERIFY(asked.bind(QHostAddress::LocalHost, 0));
+        QUdpSocket stranger;
+        QVERIFY(stranger.bind(QHostAddress::LocalHost, 0));
+        HostClock clock("127.0.0.1", asked.localPort());
+        clock.start();
+        // Requests reach `asked`; the stranger answers each of them.
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 1500) {
+            if (!asked.waitForReadyRead(50)) {
+                continue;
+            }
+            while (asked.hasPendingDatagrams()) {
+                QByteArray data(int(asked.pendingDatagramSize()), '\0');
+                QHostAddress from;
+                quint16 fromPort = 0;
+                asked.readDatagram(data.data(), data.size(), &from, &fromPort);
+                auto request = TimePacket::parse(data);
+                if (request) {
+                    qint64 t = nowNs();
+                    stranger.writeDatagram(TimePacket::reply(*request, t, t, 99), from, fromPort);
+                }
+            }
+        }
+        QVERIFY(!clock.estimate());
+        QVERIFY(!clock.clockId());
+        clock.stop();
+    }
+
+    // Starting and stopping again and again must not touch freed state.
+    void aResponderStartsAndStopsCleanly()
+    {
+        for (int i = 0; i < 40; i++) {
+            TimeResponder responder(0);
+            QVERIFY(responder.start());
+            QVERIFY(responder.port() != 0);
+        }
+        TimeResponder taken(0);
+        QVERIFY(taken.start());
+        TimeResponder clash(taken.port());
+        QVERIFY(!clash.start());
+    }
+
     void theHostClockFindsTheFakeHostsOffset()
     {
         TestIdentity identity = TestIdentity::make("StrmQt");

@@ -9,20 +9,31 @@ on:
 jobs:
   tests:
     runs-on: ubuntu-24.04
+    env:
+      # The code needs Qt 6.6 or later (QHostAddress::isPrivateUse); Ubuntu
+      # 24.04's own Qt is 6.4, so take the same Qt as the Windows build.
+      QT_VERSION: 6.12.0
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
-      - name: Install Qt and OpenSSL
+      - name: Install OpenSSL
         run: |
           sudo apt-get update
-          sudo apt-get install -y qt6-base-dev qmake6 libssl-dev pkg-config
+          sudo apt-get install -y libssl-dev pkg-config
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          cache: true
+          version: ${{ env.QT_VERSION }}
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@073e34d7c2ab4ae6961ed7cca690b3abd5ba5a7e'
 
       - name: Build and run the tests
         run: |
           mkdir -p build/tests && cd build/tests
-          qmake6 ../../tests/tests.pro
+          qmake ../../tests/tests.pro
           make -j4
           QT_QPA_PLATFORM=offscreen ./strmlight-tests

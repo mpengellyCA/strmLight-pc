@@ -109,11 +109,18 @@ void HostClock::run()
                         continue;
                     }
                     QByteArray data(int(qMax<qint64>(0, socket.pendingDatagramSize())), '\0');
-                    qint64 read = socket.readDatagram(data.data(), data.size());
+                    QHostAddress from;
+                    quint16 fromPort = 0;
+                    qint64 read = socket.readDatagram(data.data(), data.size(), &from, &fromPort);
                     qint64 t4 = nowNs();
                     // An ICMP "port unreachable" (nothing there yet) reads as an error: ask again later.
                     if (read < 0) {
                         break;
+                    }
+                    // Only the clock asked answers: anyone else's datagram is dropped,
+                    // as a connected socket would.
+                    if (fromPort != m_Port || !from.isEqual(address, QHostAddress::TolerantConversion)) {
+                        continue;
                     }
                     auto reply = TimePacket::parse(data.left(int(read)));
                     if (reply && reply->isReply && reply->sequence == sequence) {
