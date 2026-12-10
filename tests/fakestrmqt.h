@@ -94,6 +94,11 @@ public:
     QStringList pairBodies();
     QStringList syncBodies();
     QStringList settingsPosts();
+
+    // StrmQt's TimeService on an ephemeral UDP port of loopback: answers
+    // time requests with this machine's clock (nowNs) plus `offsetNs`.
+    // Returns the port; 0 when it cannot listen.
+    quint16 startTimeService(qint64 offsetNs);
     QByteArray settingsJson();
 
 private:
@@ -122,6 +127,7 @@ private:
     std::atomic<int> m_Connections{0};
     quint16 m_Port = 0;
     std::thread m_Accept;
+    std::thread m_Time;
 
     std::mutex m_Mutex;
     QString m_TypedCode;

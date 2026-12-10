@@ -23,7 +23,8 @@ SOURCES += \
     tst_client.cpp \
     tst_onecode.cpp \
     tst_sync.cpp \
-    tst_playtogether.cpp
+    tst_playtogether.cpp \
+    tst_clock.cpp
 
 RESOURCES += vectors/vectors.qrc
 

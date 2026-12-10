@@ -4,6 +4,7 @@
 INCLUDEPATH += $$PWD
 
 SOURCES += \
+    $$PWD/clockestimate.cpp \
     $$PWD/delaymove.cpp \
     $$PWD/glideplan.cpp \
     $$PWD/joingate.cpp \
@@ -13,6 +14,7 @@ SOURCES += \
     $$PWD/timepacket.cpp
 
 HEADERS += \
+    $$PWD/clockestimate.h \
     $$PWD/delaymove.h \
     $$PWD/glideplan.h \
     $$PWD/joingate.h \

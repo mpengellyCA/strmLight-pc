@@ -6,6 +6,7 @@ SOURCES += \
     $$PWD/certpin.cpp \
     $$PWD/discovery.cpp \
     $$PWD/firstrun.cpp \
+    $$PWD/hostclock.cpp \
     $$PWD/hostmove.cpp \
     $$PWD/hoststream.cpp \
     $$PWD/json.cpp \
@@ -16,13 +17,15 @@ SOURCES += \
     $$PWD/serialexecutor.cpp \
     $$PWD/streampreset.cpp \
     $$PWD/strmqtclient.cpp \
-    $$PWD/sunshinevouch.cpp
+    $$PWD/sunshinevouch.cpp \
+    $$PWD/timeresponder.cpp
 
 HEADERS += \
     $$PWD/backoff.h \
     $$PWD/certpin.h \
     $$PWD/discovery.h \
     $$PWD/firstrun.h \
+    $$PWD/hostclock.h \
     $$PWD/hostmove.h \
     $$PWD/hoststream.h \
     $$PWD/json.h \
@@ -34,4 +37,5 @@ HEADERS += \
     $$PWD/streampairer.h \
     $$PWD/streampreset.h \
     $$PWD/strmqtclient.h \
-    $$PWD/sunshinevouch.h
+    $$PWD/sunshinevouch.h \
+    $$PWD/timeresponder.h

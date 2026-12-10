@@ -2,6 +2,10 @@
 #include "json.h"
 
 #include <QJsonObject>
+#include <QUdpSocket>
+
+#include "monotonic.h"
+#include "timepacket.h"
 
 #include <QSslSocket>
 #include <QTcpServer>
@@ -87,6 +91,9 @@ void FakeStrmQt::stop()
     m_Stopped = true;
     if (m_Accept.joinable()) {
         m_Accept.join();
+    }
+    if (m_Time.joinable()) {
+        m_Time.join();
     }
     // Connections notice within their poll interval.
     for (int i = 0; i < 300 && m_Connections > 0; i++) {
@@ -429,4 +436,42 @@ QStringList FakeStrmQt::settingsPosts()
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     return m_SettingsPosts;
+}
+
+quint16 FakeStrmQt::startTimeService(qint64 offsetNs)
+{
+    std::mutex readyMutex;
+    std::condition_variable ready;
+    bool started = false;
+    quint16 port = 0;
+    m_Time = std::thread([this, offsetNs, &readyMutex, &ready, &started, &port]() {
+        QUdpSocket socket;
+        bool ok = socket.bind(QHostAddress::LocalHost, 0);
+        {
+            std::lock_guard<std::mutex> lock(readyMutex);
+            port = ok ? socket.localPort() : 0;
+            started = true;
+        }
+        ready.notify_all();
+        while (ok && !m_Stopped) {
+            if (!socket.waitForReadyRead(20)) {
+                continue;
+            }
+            while (socket.hasPendingDatagrams()) {
+                QByteArray data(int(socket.pendingDatagramSize()), '\0');
+                QHostAddress sender;
+                quint16 senderPort = 0;
+                socket.readDatagram(data.data(), data.size(), &sender, &senderPort);
+                qint64 t2 = StrmQt::nowNs() + offsetNs;
+                auto request = StrmQt::TimePacket::parse(data);
+                if (request && !request->isReply) {
+                    socket.writeDatagram(StrmQt::TimePacket::reply(*request, t2, StrmQt::nowNs() + offsetNs, 4242),
+                                         sender, senderPort);
+                }
+            }
+        }
+    });
+    std::unique_lock<std::mutex> lock(readyMutex);
+    ready.wait(lock, [&]() { return started; });
+    return port;
 }
