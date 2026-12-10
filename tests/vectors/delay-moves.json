@@ -1,0 +1,431 @@
+{
+ "about": "Shared D(t) vectors for DelayMove (StrmQt host and StrmLight must agree). hostNs is the host CAPTURE time c of a sound sample (CLOCK_MONOTONIC ns); D is a function of c. r = min(ratePct,3)/100. Playback speed s = 1-r while D rises (toMs>fromMs), s = 1+r while D falls, 1 when fromMs==toMs. Slope k = 1/s - 1 (about +0.030928 rising, -0.029126 falling at 3 pct). endHostNs = atHostNs + round(|toMs-fromMs|*1e6/|k|) (nearest ns; atHostNs if from==to). delayMs(c) = fromMs for c < atHostNs; fromMs + k*(c-atHostNs)/1e6 for atHostNs <= c < endHostNs; toMs for c >= endHostNs. gliding(c) = atHostNs <= c < endHostNs (false when from==to). speed(c) = s while gliding, else 1. atHostNs and hostNs are decimal strings (int64). Tolerance on delayMs: 1e-6.",
+ "cases": [
+  {
+   "name": "rise 0 to 160 at 3 pct",
+   "move": {
+    "fromMs": 0,
+    "toMs": 160,
+    "atHostNs": "1000000000000",
+    "ratePct": 3.0
+   },
+   "samples": [
+    {
+     "delayMs": 0.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999000000000"
+    },
+    {
+     "delayMs": 0.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999999999999"
+    },
+    {
+     "delayMs": 0.0,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 3.09278350515465e-08,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1000000000001"
+    },
+    {
+     "delayMs": 30.927835051546502,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1001000000000"
+    },
+    {
+     "delayMs": 79.99999997938174,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1002586666666"
+    },
+    {
+     "delayMs": 159.99999995876348,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1005173333332"
+    },
+    {
+     "delayMs": 160.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1005173333333"
+    },
+    {
+     "delayMs": 160.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1005173333334"
+    },
+    {
+     "delayMs": 160.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1010173333333"
+    }
+   ]
+  },
+  {
+   "name": "fall 300 to 250 at 3 pct",
+   "move": {
+    "fromMs": 300,
+    "toMs": 250,
+    "atHostNs": "1000000000000",
+    "ratePct": 3.0
+   },
+   "samples": [
+    {
+     "delayMs": 300.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999000000000"
+    },
+    {
+     "delayMs": 300.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999999999999"
+    },
+    {
+     "delayMs": 300.0,
+     "speed": 1.03,
+     "gliding": true,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 299.9999999708738,
+     "speed": 1.03,
+     "gliding": true,
+     "hostNs": "1000000000001"
+    },
+    {
+     "delayMs": 270.873786407767,
+     "speed": 1.03,
+     "gliding": true,
+     "hostNs": "1001000000000"
+    },
+    {
+     "delayMs": 275.00000000970874,
+     "speed": 1.03,
+     "gliding": true,
+     "hostNs": "1000858333333"
+    },
+    {
+     "delayMs": 250.00000001941748,
+     "speed": 1.03,
+     "gliding": true,
+     "hostNs": "1001716666666"
+    },
+    {
+     "delayMs": 250.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1001716666667"
+    },
+    {
+     "delayMs": 250.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1001716666668"
+    },
+    {
+     "delayMs": 250.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1006716666667"
+    }
+   ]
+  },
+  {
+   "name": "rise 100 to 200 at 1.5 pct",
+   "move": {
+    "fromMs": 100,
+    "toMs": 200,
+    "atHostNs": "1000000000000",
+    "ratePct": 1.5
+   },
+   "samples": [
+    {
+     "delayMs": 100.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999000000000"
+    },
+    {
+     "delayMs": 100.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999999999999"
+    },
+    {
+     "delayMs": 100.0,
+     "speed": 0.985,
+     "gliding": true,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 100.00000001522842,
+     "speed": 0.985,
+     "gliding": true,
+     "hostNs": "1000000000001"
+    },
+    {
+     "delayMs": 115.22842639593902,
+     "speed": 0.985,
+     "gliding": true,
+     "hostNs": "1001000000000"
+    },
+    {
+     "delayMs": 149.99999999492366,
+     "speed": 0.985,
+     "gliding": true,
+     "hostNs": "1003283333333"
+    },
+    {
+     "delayMs": 199.99999998984728,
+     "speed": 0.985,
+     "gliding": true,
+     "hostNs": "1006566666666"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1006566666667"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1006566666668"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1011566666667"
+    }
+   ]
+  },
+  {
+   "name": "rate above the cap is clamped to 3 pct",
+   "move": {
+    "fromMs": 0,
+    "toMs": 50,
+    "atHostNs": "1000000000000",
+    "ratePct": 9.0
+   },
+   "samples": [
+    {
+     "delayMs": 0.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999000000000"
+    },
+    {
+     "delayMs": 0.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999999999999"
+    },
+    {
+     "delayMs": 0.0,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 3.09278350515465e-08,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1000000000001"
+    },
+    {
+     "delayMs": 30.927835051546502,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1001000000000"
+    },
+    {
+     "delayMs": 24.999999989690814,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1000808333333"
+    },
+    {
+     "delayMs": 49.99999997938163,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "1001616666666"
+    },
+    {
+     "delayMs": 50.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1001616666667"
+    },
+    {
+     "delayMs": 50.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1001616666668"
+    },
+    {
+     "delayMs": 50.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1006616666667"
+    }
+   ]
+  },
+  {
+   "name": "from equals to",
+   "move": {
+    "fromMs": 200,
+    "toMs": 200,
+    "atHostNs": "1000000000000",
+    "ratePct": 3.0
+   },
+   "samples": [
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999000000000"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999999999999"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1000000000001"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1001000000000"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "999999999999"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1000000000000"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1000000000001"
+    },
+    {
+     "delayMs": 200.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "1005000000000"
+    }
+   ]
+  },
+  {
+   "name": "beyond 2^53 ns",
+   "move": {
+    "fromMs": 50,
+    "toMs": 150,
+    "atHostNs": "9007199254740993",
+    "ratePct": 3.0
+   },
+   "samples": [
+    {
+     "delayMs": 50.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "9007198254740993"
+    },
+    {
+     "delayMs": 50.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "9007199254740992"
+    },
+    {
+     "delayMs": 50.0,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "9007199254740993"
+    },
+    {
+     "delayMs": 50.000000030927836,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "9007199254740994"
+    },
+    {
+     "delayMs": 80.92783505154651,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "9007200254740993"
+    },
+    {
+     "delayMs": 99.99999997938163,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "9007200871407659"
+    },
+    {
+     "delayMs": 149.99999995876325,
+     "speed": 0.97,
+     "gliding": true,
+     "hostNs": "9007202488074325"
+    },
+    {
+     "delayMs": 150.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "9007202488074326"
+    },
+    {
+     "delayMs": 150.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "9007202488074327"
+    },
+    {
+     "delayMs": 150.0,
+     "speed": 1.0,
+     "gliding": false,
+     "hostNs": "9007207488074326"
+    }
+   ]
+  }
+ ]
+}

@@ -24,6 +24,8 @@ SOURCES += \
     tst_onecode.cpp \
     tst_sync.cpp
 
+RESOURCES += vectors/vectors.qrc
+
 HEADERS += \
     testcert.h \
     fakestrmqt.h \

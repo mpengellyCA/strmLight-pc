@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/vectors">
+        <file>delay-moves.json</file>
+    </qresource>
+</RCC>
