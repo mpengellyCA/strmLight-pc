@@ -1,0 +1,28 @@
+---
+name: Tests
+permissions:
+  contents: read
+
+on:
+  workflow_call:
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Install Qt and OpenSSL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qt6-base-dev qmake6 libssl-dev pkg-config
+
+      - name: Build and run the tests
+        run: |
+          mkdir -p build/tests && cd build/tests
+          qmake6 ../../tests/tests.pro
+          make -j4
+          QT_QPA_PLATFORM=offscreen ./strmlight-tests
