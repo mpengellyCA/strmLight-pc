@@ -2161,6 +2161,16 @@ int FFmpegVideoDecoder::submitDecodeUnit(PDECODE_UNIT du)
             stringifyVideoStats(lastTwoWndStats,
                                 Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug),
                                 Session::get()->getOverlayManager().getOverlayMaxTextLength());
+            // StrmQt fork: how the picture and sound play together.
+            if (std::shared_ptr<StrmQt::SyncSession> session = StrmQt::SyncSession::active()) {
+                char* text = Session::get()->getOverlayManager().getOverlayText(Overlay::OverlayDebug);
+                int maxLength = Session::get()->getOverlayManager().getOverlayMaxTextLength();
+                int used = int(strlen(text));
+                if (used < maxLength) {
+                    snprintf(text + used, size_t(maxLength - used), "%s",
+                             session->overlayLines().toUtf8().constData());
+                }
+            }
             Session::get()->getOverlayManager().setOverlayTextUpdated(Overlay::OverlayDebug);
         }
 

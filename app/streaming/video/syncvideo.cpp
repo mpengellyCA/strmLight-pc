@@ -23,6 +23,23 @@ qint64 receivedNs(uint64_t receiveTimeUs)
                                               StrmQt::nowNs());
 }
 
+// Takes the session's queue out of the map and stops it.
+void release(const StrmQt::SyncSession* key)
+{
+    std::shared_ptr<SyncVideoQueue> stopping;
+    {
+        std::lock_guard<std::mutex> lock(s_QueuesLock);
+        auto it = s_Queues.find(key);
+        if (it != s_Queues.end()) {
+            stopping = it->second;
+            s_Queues.erase(it);
+        }
+    }
+    if (stopping) {
+        stopping->stop();
+    }
+}
+
 }
 
 std::shared_ptr<SyncVideoQueue> SyncVideoQueue::forActiveSession()
@@ -39,21 +56,15 @@ std::shared_ptr<SyncVideoQueue> SyncVideoQueue::forActiveSession()
     auto queue = std::make_shared<SyncVideoQueue>(session->video());
     const StrmQt::SyncSession* key = session.get();
     s_Queues[key] = queue;
-    session->onStop([key]() {
-        std::shared_ptr<SyncVideoQueue> stopping;
-        {
-            std::lock_guard<std::mutex> lock(s_QueuesLock);
-            auto it = s_Queues.find(key);
-            if (it != s_Queues.end()) {
-                stopping = it->second;
-                s_Queues.erase(it);
-            }
-        }
-        if (stopping) {
-            stopping->stop();
-        }
-    });
+    session->onStop([key]() { release(key); });
     return queue;
+}
+
+void SyncVideoQueue::stopForActiveSession()
+{
+    if (std::shared_ptr<StrmQt::SyncSession> session = StrmQt::SyncSession::active()) {
+        release(session.get());
+    }
 }
 
 SyncVideoQueue::SyncVideoQueue(std::shared_ptr<StrmQt::VideoHold> hold) : m_Hold(std::move(hold))
@@ -73,8 +84,8 @@ void SyncVideoQueue::stop()
         m_Stopped = true;
     }
     m_Wake.notify_all();
-    // LiWaitForNextVideoFrame returns once the connection stops (the
-    // session is stopped after LiStopConnection).
+    // Wakes the pull thread from LiWaitForNextVideoFrame.
+    LiWakeWaitForVideoFrame();
     if (m_Thread.joinable() && m_Thread.get_id() != std::this_thread::get_id()) {
         m_Thread.join();
     }

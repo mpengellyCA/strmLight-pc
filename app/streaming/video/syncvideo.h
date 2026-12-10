@@ -29,6 +29,9 @@ public:
     // The queue for the active Play together session, made on the first ask;
     // null when there is none.
     static std::shared_ptr<SyncVideoQueue> forActiveSession();
+    // Stops the active session's queue: on the main thread, once the decoder
+    // is destroyed and before LiStopConnection (as upstream's pull decoders).
+    static void stopForActiveSession();
 
     explicit SyncVideoQueue(std::shared_ptr<StrmQt::VideoHold> hold);
     ~SyncVideoQueue(); // stops

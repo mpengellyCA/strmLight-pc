@@ -880,6 +880,14 @@ void StrmLightController::startStream(const NvApp& app)
     NvApp launch = app;
     // StrmLight never quits StrmQt on the host when it leaves.
     StreamingPreferences::get()->quitAppAfter = false;
+    // Play together: the host's clock, this player's time responder and the
+    // reporter run before the stream, so its sound and picture can be held
+    // to D from the first frame.
+    m_Sync.reset();
+    m_Sync = StrmQt::SyncSession::forStream(m_Prefs);
+    if (m_Sync) {
+        m_Sync->start();
+    }
     auto* session = new Session(m_Computer.get(), launch, StreamingPreferences::get());
     QQmlEngine::setObjectOwnership(session, QQmlEngine::JavaScriptOwnership);
     // Session keeps a raw pointer to the computer, and pairing again may
@@ -907,6 +915,7 @@ void StrmLightController::streamStarted()
 void StrmLightController::streamEnded(int reason, const QString& error)
 {
     m_Remote.reset();
+    m_Sync.reset();
     if (m_StreamWasUp && m_StreamUp.elapsed() >= Backoff::kStableStreamMs) {
         m_Backoff.reset();
     }

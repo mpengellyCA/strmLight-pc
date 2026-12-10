@@ -5,6 +5,7 @@
 #include "core/onecodepairing.h"
 #include "core/prefs.h"
 #include "core/strmqtclient.h"
+#include "core/syncsession.h"
 
 #include "backend/nvapp.h"
 #include "backend/nvcomputer.h"
@@ -177,4 +178,7 @@ private:
     QElapsedTimer m_StreamUp;
     bool m_StreamWasUp = false;
     std::unique_ptr<StrmQt::StrmQtClient> m_Remote;
+    // Play together for the stream, when the host gave a time port: made
+    // and started before the stream, stopped when it ends.
+    std::shared_ptr<StrmQt::SyncSession> m_Sync;
 };

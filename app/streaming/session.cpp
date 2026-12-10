@@ -1,4 +1,6 @@
 #include "session.h"
+// StrmQt fork: Play together's frame queue.
+#include "video/syncvideo.h"
 #include "settings/streamingpreferences.h"
 #include "streaming/streamutils.h"
 #include "backend/richpresencemanager.h"
@@ -2343,6 +2345,9 @@ DispatchDeferredCleanup:
     delete m_VideoDecoder;
     m_VideoDecoder = nullptr;
     SDL_UnlockMutex(m_DecoderLock);
+    // StrmQt fork: Play together's frame queue takes frames from the
+    // connection too, so it stops here as well.
+    SyncVideoQueue::stopForActiveSession();
 
     // Propagate state changes from the SDL window back to the Qt window
     //
