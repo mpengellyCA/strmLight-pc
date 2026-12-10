@@ -142,8 +142,10 @@ void StreamingPreferences::reload()
     configurationWarnings = settings.value(SER_CONFWARNINGS, true).toBool();
     richPresence = settings.value(SER_RICHPRESENCE, true).toBool();
     gamepadMouse = settings.value(SER_GAMEPADMOUSE, true).toBool();
-    // StrmQt fork: off by default; it asks Moonlight's server on the Internet.
-    detectNetworkBlocking = settings.value(SER_DETECTNETBLOCKING, false).toBool();
+    // StrmQt fork: always off; it asks Moonlight's server on the Internet,
+    // and its checkbox is hidden, so a value saved as on by an earlier build
+    // could never be turned off again. The stored value is not read.
+    detectNetworkBlocking = false;
     showPerformanceOverlay = settings.value(SER_SHOWPERFOVERLAY, false).toBool();
     packetSize = settings.value(SER_PACKETSIZE, 0).toInt();
     swapMouseButtons = settings.value(SER_SWAPMOUSEBUTTONS, false).toBool();
