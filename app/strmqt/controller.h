@@ -172,6 +172,8 @@ private:
     QTimer m_Retry;
     QTimer m_RepollTimer;
     std::shared_ptr<NvComputer> m_Computer;
+    // The attempt the repoll timer polls for when it fires.
+    int m_RepollAttempt = -1;
     QElapsedTimer m_StreamUp;
     bool m_StreamWasUp = false;
     std::unique_ptr<StrmQt::StrmQtClient> m_Remote;

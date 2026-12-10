@@ -189,6 +189,12 @@ StrmLightController::StrmLightController(QObject* parent)
     m_Retry.setSingleShot(true);
     QObject::connect(&m_Retry, &QTimer::timeout, this, [this]() { beginConnect(false); });
     m_RepollTimer.setSingleShot(true);
+    // Connected once: each round only sets the attempt it belongs to.
+    QObject::connect(&m_RepollTimer, &QTimer::timeout, this, [this]() {
+        if (m_RepollAttempt == m_AttemptId) {
+            pollOnce(m_RepollAttempt);
+        }
+    });
 }
 
 StrmLightController::~StrmLightController()
@@ -618,7 +624,6 @@ void StrmLightController::abandonAttempt()
     m_AttemptTimeout.disconnect();
     m_Retry.stop();
     m_RepollTimer.stop();
-    m_RepollTimer.disconnect();
 }
 
 void StrmLightController::beginConnect(bool followed)
@@ -698,11 +703,7 @@ void StrmLightController::hostOffline(int attempt)
             setScreen(QStringLiteral("connecting"), tr("Waking %1…").arg(hostLabel()));
         }
         // The attempt's timeout bounds the wait.
-        QObject::connect(&m_RepollTimer, &QTimer::timeout, this, [this, attempt]() {
-            if (attempt == m_AttemptId) {
-                pollOnce(attempt);
-            }
-        });
+        m_RepollAttempt = attempt;
         m_RepollTimer.start(kRepollMs);
         return;
     }
