@@ -26,11 +26,15 @@ TestIdentity TestIdentity::make(const QString& commonName)
     X509_gmtime_adj(X509_getm_notBefore(cert), -60);
     X509_gmtime_adj(X509_getm_notAfter(cert), 86400);
     X509_set_pubkey(cert, key);
-    X509_NAME* name = X509_get_subject_name(cert);
+    // OpenSSL 4 hands back a const subject name, so build our own and set
+    // it as both subject and issuer (self-signed).
+    X509_NAME* name = X509_NAME_new();
     QByteArray cn = commonName.toUtf8();
     X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_UTF8, reinterpret_cast<const unsigned char*>(cn.constData()),
                                -1, -1, 0);
+    X509_set_subject_name(cert, name);
     X509_set_issuer_name(cert, name);
+    X509_NAME_free(name);
     X509_sign(cert, key, EVP_sha256());
 
     BIO* certBio = BIO_new(BIO_s_mem());
