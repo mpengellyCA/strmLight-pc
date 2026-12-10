@@ -1,5 +1,7 @@
 #include "delaymove.h"
 #include "glideplan.h"
+#include "joingate.h"
+#include "latencystats.h"
 #include "planfloor.h"
 #include "synctunables.h"
 #include "timepacket.h"
@@ -605,6 +607,177 @@ private slots:
         floor.atD(T0, scheduled, false);
         plan = GlidePlan(none, at320, floor.atD(T0 + S, scheduled, false), true);
         QCOMPARE(plan.delayNs(T0 + S), 320 * MS);
+    }
+    // --- JoinGate ---
+    // aJoinerIsHeldWhileTheHostsSoundStarts needs CaptureSchedule and comes
+    // with the host audio plan.
+
+    void undecidedTimesOutAndPlaysAsSoonAsItCan()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        // The clock never converges: the player is never scheduled, so never decided.
+        JoinGate gate;
+        QVERIFY(gate.step(true, false, false, false, T0, TIMEOUT));
+        QVERIFY(gate.step(true, false, false, false, T0 + 29 * S, TIMEOUT));
+        QVERIFY(!gate.step(true, false, false, false, T0 + 31 * S, TIMEOUT));
+        QVERIFY(gate.settled());
+        QVERIFY(gate.joining() == JoinGate::Joining::NotJoining);
+        // Not decided again, nor held again, once the clock does converge.
+        QVERIFY(!gate.undecided());
+        gate.decide(true);
+        QVERIFY(gate.joining() == JoinGate::Joining::NotJoining);
+        QVERIFY(!gate.step(true, false, true, false, T0 + 40 * S, TIMEOUT));
+    }
+
+    void theTimeoutCountsFromTheFirstHoldNotFromTheDecision()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        QVERIFY(gate.step(true, false, false, false, T0, TIMEOUT));
+        gate.decide(true);
+        QVERIFY(gate.step(true, false, false, false, T0 + 20 * S, TIMEOUT));
+        QVERIFY(!gate.step(true, false, false, false, T0 + 31 * S, TIMEOUT));
+    }
+
+    void joiningTimesOut()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        gate.decide(true);
+        QVERIFY(gate.joining() == JoinGate::Joining::Joining);
+        QVERIFY(gate.step(true, false, true, false, T0, TIMEOUT));
+        QVERIFY(gate.step(true, false, true, false, T0 + 30 * S, TIMEOUT));
+        QVERIFY(!gate.step(true, false, true, false, T0 + 30 * S + 1, TIMEOUT));
+        QVERIFY(gate.settled());
+    }
+
+    void joiningReleasesWhenInStep()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        gate.decide(true);
+        QVERIFY(gate.step(true, false, true, false, T0, TIMEOUT));
+        QVERIFY(gate.step(true, false, true, false, T0 + S, TIMEOUT));
+        QVERIFY(!gate.step(true, true, true, false, T0 + 2 * S, TIMEOUT));
+        QVERIFY(gate.settled());
+        // Settled: not held again this stream, in step or not.
+        QVERIFY(!gate.step(true, false, false, false, T0 + 3 * S, TIMEOUT));
+    }
+
+    void aJoinerAboveTheLineWaitsForTheLineToReachItsFloor()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        // In step at its floor, but the line is still below it.
+        JoinGate gate;
+        gate.decide(true);
+        QVERIFY(gate.step(true, true, false, false, T0, TIMEOUT));
+        QVERIFY(gate.step(true, true, false, false, T0 + 10 * S, TIMEOUT));
+        QVERIFY(!gate.step(true, true, true, false, T0 + 13 * S, TIMEOUT));
+    }
+
+    void notJoiningSettlesAtOnce()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        QVERIFY(gate.step(true, false, false, false, T0, TIMEOUT)); // undecided: held
+        gate.decide(false);
+        QVERIFY(gate.joining() == JoinGate::Joining::NotJoining);
+        QVERIFY(!gate.step(true, false, false, false, T0 + 1, TIMEOUT));
+        QVERIFY(gate.settled());
+    }
+
+    void dToZeroReleases()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        gate.decide(true);
+        QVERIFY(gate.step(true, false, true, false, T0, TIMEOUT));
+        // The move goes to 0 and brings it to its floor: it plays as soon as it can, heard.
+        QVERIFY(!gate.step(false, false, true, false, T0 + S, TIMEOUT));
+        // Heard alone a while, it settles.
+        QVERIFY(!gate.step(false, false, true, true, T0 + 3 * S, TIMEOUT));
+        QVERIFY(gate.settled());
+        QVERIFY(!gate.step(true, false, false, false, T0 + 4 * S, TIMEOUT));
+    }
+
+    void playingAloneSettlesAndAJoinLaterIsAGlide()
+    {
+        const qint64 TIMEOUT = 30 * S, T0 = 100 * S;
+        JoinGate gate;
+        QVERIFY(!gate.step(false, false, false, false, T0, TIMEOUT));
+        QVERIFY(!gate.settled());
+        QVERIFY(!gate.step(false, false, false, true, T0 + 2 * S, TIMEOUT));
+        QVERIFY(gate.settled());
+        QVERIFY(!gate.undecided());
+        QVERIFY(!gate.step(true, false, false, false, T0 + 3 * S, TIMEOUT));
+    }
+
+    // --- LatencyStats ---
+    // theScheduleTakesANewReportWindow needs MediaSchedule and comes with the
+    // Linux wiring plan.
+
+    void percentilesOfAKnownSpread()
+    {
+        LatencyStats stats(30);
+        for (int i = 1; i <= 100; i++) {
+            stats.add(i * 10 * MS, i * MS);
+        }
+        NEAR("p50", 50 * MS, stats.percentileNs(1000 * MS, 0.50), MS);
+        NEAR("p95", 95 * MS, stats.percentileNs(1000 * MS, 0.95), MS);
+        NEAR("jitter", 45 * MS, stats.jitterNs(1000 * MS), MS);
+    }
+
+    void emptyIsMinusOne()
+    {
+        QCOMPARE(LatencyStats(30).percentileNs(0, 0.5), -1LL);
+        QCOMPARE(LatencyStats(30).jitterNs(0), 0LL);
+    }
+
+    void oldSamplesFallOut()
+    {
+        LatencyStats stats(30);
+        for (int i = 0; i < 100; i++) {
+            stats.add(i * 10 * MS, 500 * MS);
+        }
+        for (int i = 0; i < 100; i++) {
+            stats.add(40 * S + i * 10 * MS, 10 * MS);
+        }
+        QCOMPARE(stats.percentileNs(41 * S, 0.95), 10 * MS);
+    }
+
+    void aSpikeBarelyMovesP95()
+    {
+        LatencyStats stats(30);
+        qint64 t = 0;
+        for (int i = 0; i < 6000; i++) {
+            stats.add(t += 5 * MS, 10 * MS);
+        }
+        for (int i = 0; i < 20; i++) {
+            stats.add(t += 5 * MS, 400 * MS);
+        }
+        QCOMPARE(stats.percentileNs(t, 0.95), 10 * MS);
+    }
+
+    void aNewWindowKeepsTheSamplesItCovers()
+    {
+        LatencyStats stats(30);
+        for (int i = 0; i < 100; i++) {
+            stats.add(i * 10 * MS, 500 * MS);
+        }
+        for (int i = 0; i < 400; i++) {
+            stats.add(40 * S + i * 2 * MS, 10 * MS);
+        }
+        QCOMPARE(stats.percentileNs(41 * S, 0.95), 10 * MS);
+        // Longer: the older samples count again.
+        stats.setWindowS(60);
+        QCOMPARE(stats.percentileNs(41 * S, 0.95), 500 * MS);
+        // Shorter: only the latest it has room for (400 a second) are kept, in order.
+        stats.setWindowS(1);
+        stats.setWindowS(60);
+        QCOMPARE(stats.percentileNs(41 * S, 0.95), 10 * MS);
+        QCOMPARE(stats.percentileNs(41 * S, 0.0), 10 * MS);
+        auto both = stats.percentilesNs(41 * S, {0.5, 0.95});
+        QCOMPARE(both.size(), size_t(2));
     }
 };
 

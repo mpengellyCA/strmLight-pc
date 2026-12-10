@@ -6,6 +6,8 @@ INCLUDEPATH += $$PWD
 SOURCES += \
     $$PWD/delaymove.cpp \
     $$PWD/glideplan.cpp \
+    $$PWD/joingate.cpp \
+    $$PWD/latencystats.cpp \
     $$PWD/planfloor.cpp \
     $$PWD/synctunables.cpp \
     $$PWD/timepacket.cpp
@@ -13,6 +15,8 @@ SOURCES += \
 HEADERS += \
     $$PWD/delaymove.h \
     $$PWD/glideplan.h \
+    $$PWD/joingate.h \
+    $$PWD/latencystats.h \
     $$PWD/monotonic.h \
     $$PWD/planfloor.h \
     $$PWD/synctunables.h \
