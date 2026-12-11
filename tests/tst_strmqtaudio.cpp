@@ -4,6 +4,7 @@
 #include "chirp.h"
 #include "fakeaudiohost.h"
 #include "fakestrmqt.h"
+#include "hostsettings.h"
 #include "flacvectors.h"
 #include "playtogether.h"
 #include "strmqtaudio.h"
@@ -1174,6 +1175,23 @@ private slots:
         QCOMPARE(m_Server->audioBodies().value(0), m_Server->audioBodies().value(1));
         QCOMPARE(m_Host->session(), first + 1);
         QVERIFY(!m_Audio->starting());
+    }
+
+    void aFormatPostedFromSettingsResubscribes()
+    {
+        start();
+        HELLO(h);
+        HostSettings settings("127.0.0.1", m_Server->port(), m_Fingerprint, m_Token, [] { return QString("hdmi"); },
+                              [] { return std::shared_ptr<PlayTogether>(); });
+        // Settings changes the format: the stream asks again at once, with the same can.
+        QVERIFY(settings.setFormat("opus"));
+        AWAIT("the new subscribe", bodies() == 2);
+        AWAIT("the new session", m_Audio->sessions() == 2);
+        QCOMPARE(m_Server->audioBodies().value(0), m_Server->audioBodies().value(1));
+        // With the stream stopped, a change asks nothing.
+        m_Audio->stop();
+        QVERIFY(settings.setFormat("pcm"));
+        QCOMPARE(bodies(), 2);
     }
 
     void aWantThatMatchesIsIgnored()

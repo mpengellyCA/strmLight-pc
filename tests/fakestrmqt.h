@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <functional>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -101,6 +102,13 @@ public:
     QStringList pairBodies();
     QStringList syncBodies();
     QStringList settingsPosts();
+    // This device's format on the host, the families it offers (unset: says
+    // none, as an older host), its offsets, and its "calibrated" JSON as sent.
+    void setSettingsFormat(const QString& format);
+    QString settingsFormat();
+    void setSettingsFormats(std::optional<QStringList> formats);
+    void setSettingsOffset(const QString& route, int ms);
+    void setSettingsCalibrated(const QByteArray& json);
 
     // StrmQt's TimeService on an ephemeral UDP port of loopback: answers
     // time requests with this machine's clock (nowNs) plus `offsetNs`.
@@ -152,4 +160,7 @@ private:
     QByteArray m_SyncAnswer;
     QStringList m_SettingsPosts;
     QMap<QString, int> m_SettingsOffsets;
+    QString m_SettingsFormat = QStringLiteral("auto");
+    std::optional<QStringList> m_SettingsFormats;
+    QByteArray m_SettingsCalibrated;
 };

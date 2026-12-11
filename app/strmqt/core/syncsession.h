@@ -8,6 +8,7 @@
 
 #include <vector>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -81,6 +82,11 @@ public:
     void onStop(std::function<void()> stopping);
 
     PlayTogether* together() const { return m_Together.get(); }
+    // For Settings, which may outlive the stream.
+    std::shared_ptr<PlayTogether> sharedTogether() const { return m_Together; }
+    // The sound offset set on this device, used until the host keeps one;
+    // Settings changes it while the stream runs.
+    void setLocalOffsetMs(int ms) { m_LocalOffsetMs->store(ms); }
     std::optional<ClockEstimate::Result> hostClock() const { return m_HostClockFn(); }
     // The stream's first picture is up (once; later calls do nothing).
     void picture();
@@ -89,6 +95,7 @@ public:
 
 private:
     std::shared_ptr<PlayTogether> m_Together;
+    std::shared_ptr<std::atomic<int>> m_LocalOffsetMs = std::make_shared<std::atomic<int>>(0);
     AudioScheduler::HostClockFn m_HostClockFn;
     std::function<qint64()> m_ClockNs;
     std::unique_ptr<HostClock> m_HostClock;

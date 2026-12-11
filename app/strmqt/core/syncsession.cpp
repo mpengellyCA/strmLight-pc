@@ -30,12 +30,15 @@ std::shared_ptr<SyncSession> SyncSession::forStream(const Prefs& prefs, quint16 
     }
     auto clock = std::make_unique<HostClock>(host, quint16(timePort));
     HostClock* reads = clock.get();
-    int localOffsetMs = prefs.soundOffsetMs();
+    // Read live: Settings may change it while the stream runs.
+    auto localOffsetMs = std::make_shared<std::atomic<int>>(prefs.soundOffsetMs());
     auto together = std::make_shared<PlayTogether>(host, prefs.remotePort(), prefs.certFingerprint(), prefs.token(),
-                                                   [localOffsetMs]() { return localOffsetMs; }, []() { return nowNs(); });
+                                                   [localOffsetMs]() { return localOffsetMs->load(); },
+                                                   []() { return nowNs(); });
     auto session = std::make_shared<SyncSession>(together, [reads]() { return reads->estimate(); },
                                                  []() { return nowNs(); });
     session->m_HostClock = std::move(clock);
+    session->m_LocalOffsetMs = localOffsetMs;
     session->m_Responder = std::make_unique<TimeResponder>(responderPort);
     if (!prefs.token().isEmpty() && !prefs.certFingerprint().isEmpty()) {
         // The host's own sound, as Android plays it with Play together on.

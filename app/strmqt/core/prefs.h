@@ -38,6 +38,10 @@ public:
     // there is than reported.
     int soundOffsetMs() const;
     void setSoundOffsetMs(int ms);
+    // The output route the last stream played to (hdmi, bt, speaker, other):
+    // the one Settings edits on the host with no stream running.
+    QString lastRoute() const;
+    void setLastRoute(const QString& route);
 
     // The Sunshine host the app connects to by itself; empty until one is chosen.
     QString computerUuid() const;

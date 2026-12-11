@@ -5,8 +5,10 @@
 #include "core/certpin.h"
 #include "core/firstrun.h"
 #include "core/hostmove.h"
+#include "core/playtogether.h"
 #include "core/serialexecutor.h"
 #include "core/streampreset.h"
+#include "core/syncsession.h"
 #include "core/sunshinevouch.h"
 
 #include "backend/nvhttp.h"
@@ -14,6 +16,9 @@
 #include "streaming/session.h"
 
 #include <QCoreApplication>
+#include <QTimeZone>
+#include <QLocale>
+#include <QPointer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -199,6 +204,9 @@ StrmLightController::StrmLightController(QObject* parent)
 
 StrmLightController::~StrmLightController()
 {
+    if (m_HostSettingsThread) {
+        m_HostSettingsThread->shutdown();
+    }
     stopSetup();
     m_Remote.reset();
     if (s_Instance == this) {
@@ -288,7 +296,80 @@ int StrmLightController::soundOffsetMs() const { return m_Prefs.soundOffsetMs();
 void StrmLightController::setSoundOffsetMs(int ms)
 {
     m_Prefs.setSoundOffsetMs(ms);
+    if (m_Sync) {
+        m_Sync->setLocalOffsetMs(m_Prefs.soundOffsetMs());
+    }
     emit settingsChanged();
+}
+
+// Host settings
+
+void StrmLightController::refreshHostSettings()
+{
+    // A new pairing since the last: a new HostSettings for it.
+    const QString key = m_Prefs.remoteHost() + '|' + m_Prefs.certFingerprint() + '|' + m_Prefs.token();
+    if (!m_HostSettings || m_HostSettingsKey != key) {
+        std::weak_ptr<StrmQt::SyncSession> sync = m_Sync;
+        const QString lastRoute = m_Prefs.lastRoute();
+        m_HostSettings = std::make_shared<StrmQt::HostSettings>(
+                m_Prefs.remoteHost(), m_Prefs.remotePort(), m_Prefs.certFingerprint(), m_Prefs.token(),
+                [lastRoute]() { return lastRoute; },
+                [sync]() {
+                    std::shared_ptr<StrmQt::SyncSession> s = sync.lock();
+                    return s ? s->sharedTogether() : std::shared_ptr<StrmQt::PlayTogether>();
+                });
+        m_HostSettingsKey = key;
+    }
+    onHostSettings([](StrmQt::HostSettings& host) { return host.load(); });
+}
+
+void StrmLightController::setHostSynced(bool on)
+{
+    onHostSettings([on](StrmQt::HostSettings& host) { return host.setSynced(on); });
+}
+
+void StrmLightController::setHostOffsetMs(int ms)
+{
+    ms = qBound(StrmQt::Prefs::kMinSoundOffsetMs, ms, StrmQt::Prefs::kMaxSoundOffsetMs);
+    onHostSettings([ms](StrmQt::HostSettings& host) { return host.setOffset(host.route(), ms); });
+}
+
+void StrmLightController::setHostFormat(const QString& format)
+{
+    onHostSettings([format](StrmQt::HostSettings& host) { return host.setFormat(format); });
+}
+
+void StrmLightController::onHostSettings(std::function<bool(StrmQt::HostSettings&)> change)
+{
+    if (!m_HostSettings) {
+        refreshHostSettings();
+        return;
+    }
+    if (!m_HostSettingsThread) {
+        m_HostSettingsThread = std::make_unique<SerialExecutor>("StrmQt settings");
+    }
+    std::shared_ptr<StrmQt::HostSettings> host = m_HostSettings;
+    QPointer<StrmLightController> self(this);
+    m_HostSettingsThread->post([self, host, change]() {
+        change(*host);
+        HostView view;
+        view.online = host->online();
+        view.older = host->olderHost();
+        view.synced = host->synced();
+        view.route = host->route();
+        view.offsetMs = host->offsetMs(view.route);
+        view.calibrated = StrmQt::HostSettings::calibratedText(host->calibratedAt(view.route), QLocale(),
+                                                              QTimeZone::systemTimeZone());
+        view.format = host->format();
+        view.status = StrmQt::HostSettings::streamStatus();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, host, view]() {
+            // Only the answer of the HostSettings in use now.
+            if (self && self->m_HostSettings == host) {
+                self->m_Host = view;
+                emit self->hostSettingsChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 QString StrmLightController::pairedHost() const
@@ -915,6 +996,10 @@ void StrmLightController::streamStarted()
 void StrmLightController::streamEnded(int reason, const QString& error)
 {
     m_Remote.reset();
+    if (m_Sync && m_Sync->together()) {
+        // Settings edits this route's offset until the next stream.
+        m_Prefs.setLastRoute(m_Sync->together()->route());
+    }
     m_Sync.reset();
     if (m_StreamWasUp && m_StreamUp.elapsed() >= Backoff::kStableStreamMs) {
         m_Backoff.reset();

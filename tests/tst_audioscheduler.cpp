@@ -788,6 +788,23 @@ private slots:
         QVERIFY(!session->audioFor(RATE, 2, PACKET));
     }
 
+    void withNoHostSettingsTheLocalOffsetIsReadLive()
+    {
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("strmlight.conf"), QSettings::IniFormat);
+        Prefs prefs(&settings);
+        prefs.setRemotePairing("127.0.0.1", m_Server->port(), "tok", "ab");
+        prefs.setTimePort(9);
+        prefs.setSoundOffsetMs(35);
+        std::shared_ptr<SyncSession> session = SyncSession::forStream(prefs, 0);
+        QVERIFY(session);
+        QCOMPARE(session->together()->offsetMsFor("hdmi"), 35);
+        QCOMPARE(session->together()->offsetMsFor("bt"), 35);
+        // Settings changes it while the stream runs: used at once.
+        session->setLocalOffsetMs(-10);
+        QCOMPARE(session->together()->offsetMsFor("bt"), -10);
+    }
+
     void aSyncSessionSubscribesToTheHostsSound()
     {
         FakeAudioHost host;

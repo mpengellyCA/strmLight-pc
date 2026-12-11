@@ -388,8 +388,20 @@ QByteArray FakeStrmQt::settingsJson()
     for (auto it = m_SettingsOffsets.constBegin(); it != m_SettingsOffsets.constEnd(); ++it) {
         offsets += (offsets.isEmpty() ? "" : ",") + StrmQt::Json::quote(it.key()) + ":" + QByteArray::number(it.value());
     }
+    QByteArray more;
+    if (m_SettingsFormats) {
+        QByteArray list;
+        for (const QString& f : *m_SettingsFormats) {
+            list += (list.isEmpty() ? "" : ",") + StrmQt::Json::quote(f);
+        }
+        more += ",\"formats\":[" + list + "]";
+    }
+    if (!m_SettingsCalibrated.isEmpty()) {
+        more += ",\"calibrated\":" + m_SettingsCalibrated;
+    }
     return QByteArray("{\"synced\":") + (settingsSynced ? "true" : "false") + ",\"offsets\":{" + offsets
-           + "},\"migrated\":" + (settingsMigrated ? "true" : "false") + ",\"format\":\"auto\"}";
+           + "},\"migrated\":" + (settingsMigrated ? "true" : "false") + ",\"format\":"
+           + StrmQt::Json::quote(m_SettingsFormat) + more + "}";
 }
 
 QPair<int, QByteArray> FakeStrmQt::settings(const Request& request)
@@ -410,6 +422,9 @@ QPair<int, QByteArray> FakeStrmQt::settings(const Request& request)
                 return {500, "{}"};
             }
             if (parsed) {
+                if (body.value("format").isString()) {
+                    m_SettingsFormat = body.value("format").toString();
+                }
                 if (body.value("synced").isBool()) {
                     settingsSynced = body.value("synced").toBool();
                 }
@@ -433,6 +448,36 @@ void FakeStrmQt::setSyncAnswer(const QByteArray& answer)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_SyncAnswer = answer;
+}
+
+void FakeStrmQt::setSettingsFormat(const QString& format)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SettingsFormat = format;
+}
+
+QString FakeStrmQt::settingsFormat()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_SettingsFormat;
+}
+
+void FakeStrmQt::setSettingsFormats(std::optional<QStringList> formats)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SettingsFormats = std::move(formats);
+}
+
+void FakeStrmQt::setSettingsOffset(const QString& route, int ms)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SettingsOffsets[route] = ms;
+}
+
+void FakeStrmQt::setSettingsCalibrated(const QByteArray& json)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_SettingsCalibrated = json;
 }
 
 QStringList FakeStrmQt::settingsPosts()

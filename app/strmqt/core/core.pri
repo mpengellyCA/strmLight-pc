@@ -21,6 +21,7 @@ SOURCES += \
     $$PWD/prefs.cpp \
     $$PWD/serialexecutor.cpp \
     $$PWD/streampreset.cpp \
+    $$PWD/hostsettings.cpp \
     $$PWD/hostsound.cpp \
     $$PWD/strmqtaudio.cpp \
     $$PWD/strmqtclient.cpp \
@@ -50,6 +51,7 @@ HEADERS += \
     $$PWD/serialexecutor.h \
     $$PWD/streampairer.h \
     $$PWD/streampreset.h \
+    $$PWD/hostsettings.h \
     $$PWD/hostsound.h \
     $$PWD/strmqtaudio.h \
     $$PWD/strmqtclient.h \

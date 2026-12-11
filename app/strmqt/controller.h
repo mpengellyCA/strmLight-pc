@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/backoff.h"
+#include "core/hostsettings.h"
+#include "core/serialexecutor.h"
 #include "core/discovery.h"
 #include "core/onecodepairing.h"
 #include "core/prefs.h"
@@ -55,6 +57,19 @@ class StrmLightController : public QObject
     Q_PROPERTY(int minSoundOffsetMs READ minSoundOffsetMs CONSTANT)
     Q_PROPERTY(int maxSoundOffsetMs READ maxSoundOffsetMs CONSTANT)
     Q_PROPERTY(QString pairedHost READ pairedHost NOTIFY settingsChanged)
+    // This player's settings on the StrmQt host (refreshHostSettings()).
+    Q_PROPERTY(bool hostOnline READ hostOnline NOTIFY hostSettingsChanged)
+    Q_PROPERTY(bool hostOlder READ hostOlder NOTIFY hostSettingsChanged)
+    Q_PROPERTY(bool hostSynced READ hostSynced NOTIFY hostSettingsChanged)
+    // hdmi, bt, speaker or other: the route whose offset the host keeps here.
+    Q_PROPERTY(QString hostRoute READ hostRoute NOTIFY hostSettingsChanged)
+    Q_PROPERTY(int hostOffsetMs READ hostOffsetMs NOTIFY hostSettingsChanged)
+    // "calibrated 19 Nov 2026", or empty.
+    Q_PROPERTY(QString hostCalibrated READ hostCalibrated NOTIFY hostSettingsChanged)
+    Q_PROPERTY(QString hostFormat READ hostFormat NOTIFY hostSettingsChanged)
+    Q_PROPERTY(QStringList hostFormatChoices READ hostFormatChoices NOTIFY hostSettingsChanged)
+    // What the running stream plays (StrmQtAudio::status), or empty.
+    Q_PROPERTY(QString hostSoundStatus READ hostSoundStatus NOTIFY hostSettingsChanged)
 
 public:
     explicit StrmLightController(QObject* parent = nullptr);
@@ -78,6 +93,21 @@ public:
     void setConnectOnLaunch(bool on);
     bool startWithSession() const;
     void setStartWithSession(bool on);
+
+    bool hostOnline() const { return m_Host.online; }
+    bool hostOlder() const { return m_Host.older; }
+    bool hostSynced() const { return m_Host.synced; }
+    QString hostRoute() const { return m_Host.route; }
+    int hostOffsetMs() const { return m_Host.offsetMs; }
+    QString hostCalibrated() const { return m_Host.calibrated; }
+    QString hostFormat() const { return m_Host.format; }
+    QStringList hostFormatChoices() const { return StrmQt::HostSettings::formatChoices(m_Host.format); }
+    QString hostSoundStatus() const { return m_Host.status; }
+    // Asks the host (on a worker thread); hostSettingsChanged when answered.
+    Q_INVOKABLE void refreshHostSettings();
+    Q_INVOKABLE void setHostSynced(bool on);
+    Q_INVOKABLE void setHostOffsetMs(int ms);
+    Q_INVOKABLE void setHostFormat(const QString& format);
     int soundOffsetMs() const;
     void setSoundOffsetMs(int ms);
     int minSoundOffsetMs() const { return StrmQt::Prefs::kMinSoundOffsetMs; }
@@ -109,6 +139,7 @@ public:
 signals:
     void changed();
     void settingsChanged();
+    void hostSettingsChanged();
     // QML pushes the stream's segue with this session.
     void launchStream(QObject* session, const QString& appName);
 
@@ -140,6 +171,20 @@ private:
     void findApp(int attempt);
     void startStream(const NvApp& app);
     QString hostLabel() const;
+
+    // Host settings: one HostSettings for the pairing, used on its own thread.
+    struct HostView
+    {
+        bool online = false;
+        bool older = false;
+        bool synced = true;
+        QString route = QStringLiteral("other");
+        int offsetMs = 0;
+        QString calibrated;
+        QString format = QStringLiteral("auto");
+        QString status;
+    };
+    void onHostSettings(std::function<bool(StrmQt::HostSettings&)> change);
 
     StrmQt::Prefs m_Prefs;
     QString m_Screen = QStringLiteral("menu");
@@ -181,4 +226,9 @@ private:
     // Play together for the stream, when the host gave a time port: made
     // and started before the stream, stopped when it ends.
     std::shared_ptr<StrmQt::SyncSession> m_Sync;
+
+    HostView m_Host;
+    std::shared_ptr<StrmQt::HostSettings> m_HostSettings;
+    QString m_HostSettingsKey;
+    std::unique_ptr<StrmQt::SerialExecutor> m_HostSettingsThread;
 };

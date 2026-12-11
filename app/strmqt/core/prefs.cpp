@@ -9,6 +9,7 @@ namespace {
 const QString kConnectOnLaunch = QStringLiteral("strmqt/connectOnLaunch");
 const QString kStartWithSession = QStringLiteral("strmqt/startWithSession");
 const QString kSoundOffset = QStringLiteral("strmqt/soundOffsetMs");
+const QString kLastRoute = QStringLiteral("strmqt/lastRoute");
 const QString kHost = QStringLiteral("strmqt/host");
 const QString kPort = QStringLiteral("strmqt/port");
 const QString kSunshinePort = QStringLiteral("strmqt/sunshinePort");
@@ -59,6 +60,14 @@ void Prefs::setSoundOffsetMs(int ms)
 {
     m_Settings->setValue(kSoundOffset, qBound(kMinSoundOffsetMs, ms, kMaxSoundOffsetMs));
 }
+
+QString Prefs::lastRoute() const
+{
+    const QString route = m_Settings->value(kLastRoute).toString();
+    return route == "hdmi" || route == "bt" || route == "speaker" ? route : QStringLiteral("other");
+}
+
+void Prefs::setLastRoute(const QString& route) { m_Settings->setValue(kLastRoute, route); }
 
 QString Prefs::computerUuid() const { return m_Settings->value(kComputerUuid).toString(); }
 QString Prefs::computerName() const { return m_Settings->value(kComputerName).toString(); }

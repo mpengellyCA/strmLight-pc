@@ -150,10 +150,36 @@ Flickable {
                     onCheckedChanged: StrmLight.startWithSession = checked
                 }
 
+                Component.onCompleted: StrmLight.refreshHostSettings()
+
+                CheckBox {
+                    width: parent.width
+                    text: qsTr("Play in sync with the other players")
+                    font.pointSize: 12
+                    enabled: StrmLight.hostOnline
+                    checked: StrmLight.hostSynced
+                    onClicked: StrmLight.setHostSynced(checked)
+                }
+
+                Label {
+                    width: parent.width
+                    visible: !StrmLight.hostOnline
+                    text: !StrmLight.pairedHost ? qsTr("Pair with StrmQt to change these on it.")
+                          : StrmLight.hostOlder ? qsTr("Update StrmQt to keep these settings on it; the sound offset below is this PC's own.")
+                          : qsTr("StrmQt is not answering; the sound offset below is this PC's own.")
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
+                }
+
                 Label {
                     width: parent.width
                     id: soundOffsetTitle
-                    text: qsTr("Sound offset: %1 ms").arg(soundOffsetSlider.value)
+                    text: {
+                        var routes = { "hdmi": qsTr(" for HDMI"), "bt": qsTr(" for Bluetooth"), "speaker": qsTr(" for the speaker") }
+                        var title = qsTr("Sound offset%1: %2 ms").arg(StrmLight.hostOnline ? (routes[StrmLight.hostRoute] || "") : "")
+                                                                 .arg(soundOffsetSlider.value)
+                        return StrmLight.hostOnline && StrmLight.hostCalibrated ? title + " (" + StrmLight.hostCalibrated + ")" : title
+                    }
                     font.pointSize: 12
                     wrapMode: Text.Wrap
                 }
@@ -172,8 +198,40 @@ Flickable {
                     to: StrmLight.maxSoundOffsetMs
                     stepSize: 5
                     snapMode: Slider.SnapAlways
-                    value: StrmLight.soundOffsetMs
-                    onMoved: StrmLight.soundOffsetMs = value
+                    value: StrmLight.hostOnline ? StrmLight.hostOffsetMs : StrmLight.soundOffsetMs
+                    // On the host: once, when let go. Here: as it moves.
+                    onMoved: if (!StrmLight.hostOnline) StrmLight.soundOffsetMs = value
+                    onPressedChanged: if (!pressed && StrmLight.hostOnline) StrmLight.setHostOffsetMs(value)
+                }
+
+                Label {
+                    width: parent.width
+                    text: qsTr("StrmQt's sound format")
+                    font.pointSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                ComboBox {
+                    id: hostFormatBox
+                    enabled: StrmLight.hostOnline
+                    width: Math.min(implicitWidth, parent.width)
+                    textRole: "text"
+                    valueRole: "value"
+                    model: {
+                        var names = { "auto": qsTr("Automatic"), "flac": "FLAC", "opus": "Opus", "pcm": "PCM",
+                                      "ac3": "AC-3", "eac3": "E-AC-3" }
+                        return StrmLight.hostFormatChoices.map(function(f) { return { "text": names[f] || f, "value": f } })
+                    }
+                    currentIndex: StrmLight.hostFormatChoices.indexOf(StrmLight.hostFormat)
+                    onActivated: StrmLight.setHostFormat(currentValue)
+                }
+
+                Label {
+                    width: parent.width
+                    visible: StrmLight.hostSoundStatus !== ""
+                    text: qsTr("Playing: %1").arg(StrmLight.hostSoundStatus)
+                    font.pointSize: 9
+                    wrapMode: Text.Wrap
                 }
             }
         }

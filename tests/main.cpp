@@ -18,6 +18,7 @@ int runCaptureTests(int argc, char** argv);
 int runAudioSubscribeTests(int argc, char** argv);
 int runStrmQtAudioTests(int argc, char** argv);
 int runHostSoundTests(int argc, char** argv);
+int runHostSettingsTests(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -39,5 +40,6 @@ int main(int argc, char** argv)
     failed += runAudioSubscribeTests(argc, argv) != 0;
     failed += runStrmQtAudioTests(argc, argv) != 0;
     failed += runHostSoundTests(argc, argv) != 0;
+    failed += runHostSettingsTests(argc, argv) != 0;
     return failed;
 }
