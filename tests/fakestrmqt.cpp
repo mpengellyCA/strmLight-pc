@@ -248,6 +248,9 @@ QPair<int, QByteArray> FakeStrmQt::route(const Request& request)
     if (request.path == "/api/strmlight/settings" && !noSettings) {
         return settings(request);
     }
+    if (request.path == "/api/strmlight/audio") {
+        return audio(request);
+    }
     return {404, "{\"error\":\"Unknown endpoint\"}"};
 }
 
@@ -474,4 +477,36 @@ quint16 FakeStrmQt::startTimeService(qint64 offsetNs)
     std::unique_lock<std::mutex> lock(readyMutex);
     ready.wait(lock, [&]() { return started; });
     return port;
+}
+
+void FakeStrmQt::setAudioAnswer(const QByteArray& answer)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_AudioAnswer = answer;
+}
+
+QStringList FakeStrmQt::audioBodies()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_AudioBodies;
+}
+
+QPair<int, QByteArray> FakeStrmQt::audio(const Request& request)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (m_AudioAnswer.isEmpty()) {
+        // The host's sound is off: the path falls through, as on the real host.
+        return {404, "{\"error\":\"Unknown endpoint\"}"};
+    }
+    if (request.method != "POST") {
+        return {405, "{\"error\":\"Method not allowed\"}"};
+    }
+    if (!isJson(request.headers)) {
+        return {415, "{\"error\":\"Expected application/json\"}"};
+    }
+    if (requirePin && !authorized(request)) {
+        return {401, "{\"error\":\"Unauthorized\"}"};
+    }
+    m_AudioBodies.append(QString::fromUtf8(request.body));
+    return {200, m_AudioAnswer};
 }

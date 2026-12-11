@@ -88,6 +88,10 @@ public:
     // What POST /api/strmlight/sync answers; empty answers the delay in
     // syncDelayMs, with two players.
     void setSyncAnswer(const QByteArray& answer);
+    // What POST /api/strmlight/audio answers (the subscribe to the host's own
+    // sound); empty is a 404, a StrmQt whose sound is off or that is older.
+    void setAudioAnswer(const QByteArray& answer);
+    QStringList audioBodies();
 
     QStringList actions();
     QStringList pairNames();
@@ -118,6 +122,7 @@ private:
     QPair<int, QByteArray> action(const Request& request);
     QPair<int, QByteArray> sync(const Request& request);
     QPair<int, QByteArray> settings(const Request& request);
+    QPair<int, QByteArray> audio(const Request& request);
     bool authorized(const Request& request);
     QByteArray vouch();
 
@@ -138,6 +143,8 @@ private:
     QStringList m_PairNames;
     QStringList m_PairBodies;
     QStringList m_SyncBodies;
+    QByteArray m_AudioAnswer;
+    QStringList m_AudioBodies;
     QByteArray m_SyncAnswer;
     QStringList m_SettingsPosts;
     QMap<QString, int> m_SettingsOffsets;

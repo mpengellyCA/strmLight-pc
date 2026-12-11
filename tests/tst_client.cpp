@@ -429,6 +429,22 @@ private slots:
         m_Server->noSettings = true;
         QVERIFY(StrmQtClient::getSettings(http, token).unknown);
     }
+
+    void theHostsSoundIsSubscribedTo()
+    {
+        QString token = m_Server->pairDevice();
+        PinnedHttp http("127.0.0.1", m_Server->port(), fingerprint());
+        // The host's sound off (or an older StrmQt): 404, "unknown".
+        QVERIFY(StrmQtClient::subscribeAudio(http, token, "{}").unknown);
+        const QByteArray answer = "{\"format\":\"none\",\"why\":\"the host's sound is not running\"}";
+        m_Server->setAudioAnswer(answer);
+        const QByteArray body = "{\"can\":{\"formats\":[\"pcm16\"],\"rates\":[48000],\"channels\":2,\"chirp\":1},\"format\":\"auto\"}";
+        StrmQtClient::SyncAnswer reply = StrmQtClient::subscribeAudio(http, token, body);
+        QVERIFY(reply.ok);
+        QCOMPARE(reply.body, answer);
+        QCOMPARE(m_Server->audioBodies(), QStringList{QString::fromUtf8(body)});
+        QCOMPARE(StrmQtClient::subscribeAudio(http, QString(), body).status, 401);
+    }
 };
 
 int runClientTests(int argc, char** argv)

@@ -31,7 +31,8 @@ SOURCES += \
     tst_flacframes.cpp \
     tst_audiodecoder.cpp \
     tst_chirp.cpp \
-    tst_capture.cpp
+    tst_capture.cpp \
+    tst_audiosubscribe.cpp
 
 RESOURCES += vectors/vectors.qrc
 

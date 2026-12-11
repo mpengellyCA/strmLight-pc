@@ -468,13 +468,13 @@ Vouch StrmQtClient::askSunshine(const QString& host, int port, const QString& ce
 namespace {
 
 StrmQtClient::SyncAnswer exchange(PinnedHttp& http, const QString& token, const QByteArray& path,
-                                  const QByteArray* postBody)
+                                  const QByteArray* postBody, int timeoutMs = 1500)
 {
     HttpHeaders headers;
     if (!token.isEmpty()) {
         headers.append(qMakePair(QByteArray("Authorization"), QByteArray("Bearer " + token.toUtf8())));
     }
-    HttpResponse response = postBody ? http.postJson(path, *postBody, headers, 1500) : http.get(path, headers, 1500);
+    HttpResponse response = postBody ? http.postJson(path, *postBody, headers, timeoutMs) : http.get(path, headers, timeoutMs);
     StrmQtClient::SyncAnswer answer;
     if (!response.ok()) {
         return answer;
@@ -504,6 +504,11 @@ StrmQtClient::SyncAnswer StrmQtClient::getSettings(PinnedHttp& http, const QStri
 StrmQtClient::SyncAnswer StrmQtClient::postSettings(PinnedHttp& http, const QString& token, const QByteArray& json)
 {
     return exchange(http, token, "/api/strmlight/settings", &json);
+}
+
+StrmQtClient::SyncAnswer StrmQtClient::subscribeAudio(PinnedHttp& http, const QString& token, const QByteArray& json)
+{
+    return exchange(http, token, "/api/strmlight/audio", &json, 3000);
 }
 
 const char* StrmQtClient::name(State state)

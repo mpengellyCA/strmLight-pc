@@ -183,6 +183,10 @@ public:
     // Changes this player's settings on the host (POST
     // /api/strmlight/settings); the body answered is the new settings.
     static SyncAnswer postSettings(PinnedHttp& http, const QString& token, const QByteArray& json);
+    // Subscribes to the host's own sound (POST /api/strmlight/audio; see
+    // audiosubscribe.h). The host makes its encoder before it answers, so
+    // this waits up to 3 s. The answer holds the session key: never log it.
+    static SyncAnswer subscribeAudio(PinnedHttp& http, const QString& token, const QByteArray& json);
 
     // Test hooks, set before startPairing.
     void setPairIntervals(int pollMs, int lockoutMs);
