@@ -1,9 +1,11 @@
 #include "syncsession.h"
 
 #include "hostclock.h"
+#include "hostsound.h"
 #include "monotonic.h"
 #include "playtogether.h"
 #include "prefs.h"
+#include "strmqtaudio.h"
 #include "timeresponder.h"
 
 #include <QDebug>
@@ -35,6 +37,21 @@ std::shared_ptr<SyncSession> SyncSession::forStream(const Prefs& prefs, quint16 
                                                  []() { return nowNs(); });
     session->m_HostClock = std::move(clock);
     session->m_Responder = std::make_unique<TimeResponder>(responderPort);
+    if (!prefs.token().isEmpty() && !prefs.certFingerprint().isEmpty()) {
+        // The host's own sound, as Android plays it with Play together on.
+        PlayTogether* forMoves = together.get();
+        auto subscriber = audio::StrmQtAudio::subscriberFor(host, prefs.remotePort(), prefs.certFingerprint(),
+                                                            prefs.token());
+        session->useHostSound([=](HostSound* sound, std::function<qint64()> hostNowNs) {
+            audio::StrmQtAudio::Env env = audio::StrmQtAudio::Env::defaults();
+            env.hostClockId = [reads]() { return reads->clockId(); };
+            env.together = [forMoves]() { return forMoves; };
+            env.tunables = [forMoves]() { return forMoves->tunables(); };
+            env.subscriber = subscriber;
+            return audio::StrmQtAudio::start(host, audio::Can::pc(), "auto", sound, std::move(hostNowNs),
+                                             [sound]() { return sound->delayNs(); }, std::move(env));
+        });
+    }
     return session;
 }
 
@@ -43,6 +60,12 @@ SyncSession::SyncSession(std::shared_ptr<PlayTogether> together, AudioScheduler:
     : m_Together(std::move(together)), m_HostClockFn(std::move(hostClock)), m_ClockNs(std::move(clockNs))
 {
     m_Video = std::make_shared<VideoHold>(m_Together.get(), m_HostClockFn);
+}
+
+void SyncSession::useHostSound(ReceiverStart receiver)
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    m_StartReceiver = std::move(receiver);
 }
 
 void SyncSession::onStop(std::function<void()> stopping)
@@ -82,6 +105,29 @@ bool SyncSession::start()
         }
     }
     m_Together->start();
+    ReceiverStart startReceiver;
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        startReceiver = m_StartReceiver;
+    }
+    if (startReceiver) {
+        auto sound = std::make_unique<HostSound>(m_ClockNs, m_Together->tunables().reportWindowS);
+        AudioScheduler::HostClockFn hostClock = m_HostClockFn;
+        std::function<qint64()> clockNs = m_ClockNs;
+        std::unique_ptr<audio::StrmQtAudio> receiver = startReceiver(sound.get(), [hostClock, clockNs]() {
+            std::optional<ClockEstimate::Result> clock = hostClock();
+            return clock ? clock->at(clockNs()) : audio::StrmQtAudio::kNoTime;
+        });
+        if (receiver) {
+            sound->setAudio(receiver.get());
+        }
+        std::lock_guard<std::mutex> lock(m_Lock);
+        m_HostSound = std::move(sound);
+        m_Receiver = std::move(receiver);
+        if (m_Audio) {
+            m_Audio->setHostSound(m_HostSound.get());
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(s_ActiveLock);
         s_Active = weak_from_this();
@@ -93,6 +139,7 @@ void SyncSession::stop()
 {
     std::shared_ptr<AudioScheduler> audio;
     std::vector<std::function<void()>> onStop;
+    std::unique_ptr<audio::StrmQtAudio> receiver;
     {
         std::lock_guard<std::mutex> lock(m_Lock);
         if (m_Stopped) {
@@ -101,6 +148,11 @@ void SyncSession::stop()
         m_Stopped = true;
         audio = std::move(m_Audio);
         onStop.swap(m_OnStop);
+        receiver = std::move(m_Receiver);
+    }
+    if (receiver) {
+        // Nothing reaches the HostSound once this returns.
+        receiver->stop();
     }
     for (const std::function<void()>& stopping : onStop) {
         stopping();
@@ -117,6 +169,7 @@ void SyncSession::stop()
     if (audio) {
         audio->setSink(nullptr);
         audio->stop();
+        audio->setHostSound(nullptr);
     }
     m_Together->stop();
     if (m_Responder) {
@@ -139,11 +192,13 @@ std::shared_ptr<AudioScheduler> SyncSession::audioFor(int rate, int channels, in
     if (m_Audio) {
         m_Audio->setSink(nullptr);
         m_Audio->stop();
+        m_Audio->setHostSound(nullptr);
     }
     PlayTogether* together = m_Together.get();
     m_Audio = std::make_shared<AudioScheduler>(
             together, m_HostClockFn, m_ClockNs, [together](const QString& route) { return together->offsetMsFor(route); },
             rate, channels, samplesPerFrame);
+    m_Audio->setHostSound(m_HostSound.get());
     m_AudioRate = rate;
     m_AudioChannels = channels;
     m_AudioFrames = samplesPerFrame;
@@ -163,6 +218,7 @@ void SyncSession::soundNotTogether()
         // Stopped, its plan is cleared: the picture goes at once, as the sound.
         audio->setSink(nullptr);
         audio->stop();
+        audio->setHostSound(nullptr);
     }
 }
 
@@ -204,7 +260,14 @@ QString SyncSession::overlayLines() const
         together = QStringLiteral("Together: %1 ms behind the host, not in step yet").arg(move.toMs());
     }
     QString clock = m_HostClock ? m_HostClock->describe() : QStringLiteral("StrmQt clock: none");
-    return together + QLatin1Char('\n') + clock + QLatin1Char('\n');
+    QString sound;
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        if (m_HostSound) {
+            sound = QStringLiteral("Sound: ") + m_HostSound->status() + QLatin1Char('\n');
+        }
+    }
+    return together + QLatin1Char('\n') + clock + QLatin1Char('\n') + sound;
 }
 
 }

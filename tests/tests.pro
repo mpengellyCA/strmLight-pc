@@ -34,7 +34,8 @@ SOURCES += \
     tst_chirp.cpp \
     tst_capture.cpp \
     tst_audiosubscribe.cpp \
-    tst_strmqtaudio.cpp
+    tst_strmqtaudio.cpp \
+    tst_hostsound.cpp
 
 RESOURCES += vectors/vectors.qrc
 

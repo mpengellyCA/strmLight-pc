@@ -1,6 +1,8 @@
 #pragma once
 
+#include "capturehelpers.h"
 #include "clockestimate.h"
+#include "drifttrim.h"
 #include "glideplan.h"
 #include "joingate.h"
 #include "mediaschedule.h"
@@ -25,14 +27,21 @@
 
 namespace StrmQt {
 
+class HostSound;
 class PlayTogether;
 class PresentedAudioSink;
 
 // Plays Moonlight's sound at the delay D that the StrmQt host gives every
 // player (PlayTogether), so this computer is heard in step with the TVs; or,
 // with no D, as soon as it can. Ported from the Android client's audio
-// writer (AndroidAudioRenderer.Scheduler), for Moonlight's sound only: the
-// host's own sound (UDP 8340) comes in a later plan.
+// writer (AndroidAudioRenderer.Scheduler).
+//
+// It plays Moonlight's sound, or the StrmQt host's own (HostSound) while
+// that plays, switching with a 20 ms crossfade. The host's blocks are timed
+// by their capture time on the host's clock, so they need no Moonlight base;
+// in step they are trimmed (DriftTrim) rather than nudged, a block heard
+// wholly late is dropped (past due), and the delay they play at goes back to
+// the receiver, which conceals and asks again by it.
 //
 // Each packet's host time is the stream's base (MediaSchedule, from
 // arrivals on the host's clock) plus its RTP timestamp; it is due at that
@@ -77,6 +86,13 @@ public:
     // Packets played as soon as it can before that delay is believed.
     static constexpr int kAsSoonSamples = 20;
     static constexpr qint64 kRouteEveryNs = 1'000'000'000LL;
+    // The crossfade between Moonlight's sound and the host's, and its most
+    // frames (20 ms at 96 kHz) and channels (7.1).
+    static constexpr int kCrossfadeMs = 20;
+    static constexpr int kFadeMaxFrames = 96000 * kCrossfadeMs / 1000;
+    static constexpr int kFadeMaxChannels = 8;
+    // The most frames one of the host's blocks has (Opus's 120 ms).
+    static constexpr int kMaxHostFrames = 5760;
 
     // `together` gives the move and tunables and takes the report; it must
     // outlive this. `offsetMsFor` gives a route's sound offset. `samplesPerFrame`
@@ -92,6 +108,10 @@ public:
     // starts afresh, at D if the writer was at D (RebuildAtD). Waits for the
     // writer's turn in hand, so the old sink can be freed once it returns.
     void setSink(PresentedAudioSink* sink);
+
+    // The host's own sound, played while it plays (null: Moonlight's only).
+    // It must outlive this, or be set to null first. Set before start().
+    void setHostSound(HostSound* host);
 
     // On the decoder's thread: never blocks. tsMs is the packet's RTP
     // timestamp (host ms since the stream's sound began); arrivedNs when it
@@ -113,6 +133,10 @@ public:
     int nudges() const { return m_Nudges.load(); }
     double smoothedErrorMs() const { return m_SmoothedErrorMsShown.load(); }
     bool playingAtD() const { return m_PlayingAtDShown.load(); }
+    // Playing the host's own sound now.
+    bool onHostSound() const { return m_OnStrm.load(); }
+    // The host's blocks dropped as heard wholly late.
+    int pastDue() const { return m_PastDue.load(); }
 
 private:
     struct Packet
@@ -122,10 +146,18 @@ private:
         qint64 arrivedNs = 0;
         int frames() const;
         int channels = 0;
+        // The host's: when its first frame was captured on the host, and its rate.
+        bool host = false;
+        qint64 captureNs = 0;
+        int rate = 0;
     };
 
     qint64 aheadFrames(const SyncTunables& tunables) const;
     std::unique_ptr<Packet> take();
+    std::unique_ptr<Packet> takeHost();
+    void switchSource(bool toHost);
+    void publishDelay(qint64 delayNs);
+    qint64 hostNsOf(const Packet& p, int frame, std::optional<qint64> base) const;
     void onNewSink(qint64 now);
     void noteMove(const DelayMove& move);
     void publishPlan(const std::optional<DelayMove>& prev, const DelayMove& move, bool scheduled);
@@ -139,6 +171,7 @@ private:
     void play(const Packet& p, int frame, int frames, double speed);
     void endStretch();
     void write(const float* pcm, int frames);
+    void writeOut(const float* pcm, int frames);
     void writeSilence(int frames);
     std::optional<qint64> playTimeOfNextWrite(qint64 now);
     void dropStale(qint64 now);
@@ -233,6 +266,19 @@ private:
     RebuildAtD m_RebuiltAtD;
     // The next block is taken out at once, whatever its error.
     bool m_Resync = false;
+
+    // The host's own sound.
+    HostSound* m_Host = nullptr;
+    std::atomic<bool> m_OnStrm{false};
+    std::atomic<int> m_PastDue{0};
+    // The last write was a trimmed block: the next one joins on.
+    bool m_TrimmedLast = false;
+    Crossfade m_Fade{kFadeMaxFrames, kFadeMaxChannels};
+    std::vector<float> m_Faded;
+    std::vector<float> m_FadeOut;
+    std::unique_ptr<DriftTrim> m_Trim;
+    std::vector<float> m_Trimmed;
+    int m_HostRateSaidAt = 0;
 };
 
 }

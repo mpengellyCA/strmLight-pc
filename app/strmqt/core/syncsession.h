@@ -15,15 +15,21 @@
 
 namespace StrmQt {
 
+namespace audio {
+class StrmQtAudio;
+}
+
 class HostClock;
+class HostSound;
 class PlayTogether;
 class Prefs;
 class TimeResponder;
 
 // Playing together for one stream: the host's clock (UDP), the time
 // responder that answers players on this network, the Play together
-// reporter, and the audio writer, started with the stream and stopped with
-// it. The stream's audio and video threads find it through active().
+// reporter, the receiver of the host's own sound (StrmQtAudio, into
+// HostSound), and the audio writer, started with the stream and stopped
+// with it. The stream's audio and video threads find it through active().
 class SyncSession : public std::enable_shared_from_this<SyncSession>
 {
 public:
@@ -45,6 +51,12 @@ public:
 
     // The session the stream plays with now; null when there is none.
     static std::shared_ptr<SyncSession> active();
+    // Starts the receiver of the host's own sound with start(): `receiver`
+    // starts it into the HostSound given, with the host's clock now (or
+    // StrmQtAudio::kNoTime). Without one, Moonlight's sound plays alone.
+    using ReceiverStart = std::function<std::unique_ptr<audio::StrmQtAudio>(HostSound*, std::function<qint64()>)>;
+    void useHostSound(ReceiverStart receiver);
+
     // Starts the clock, the responder and the reporter, and makes this the
     // active session (it must be held by a shared_ptr). False when the time responder's port is taken (another
     // StrmLight): the clock and reporter run all the same.
@@ -83,6 +95,9 @@ private:
     std::unique_ptr<TimeResponder> m_Responder;
     std::shared_ptr<VideoHold> m_Video;
     std::vector<std::function<void()>> m_OnStop;
+    ReceiverStart m_StartReceiver;
+    std::unique_ptr<HostSound> m_HostSound;
+    std::unique_ptr<audio::StrmQtAudio> m_Receiver;
 
     mutable std::mutex m_Lock;
     std::shared_ptr<AudioScheduler> m_Audio;

@@ -1,6 +1,8 @@
 #include "audioscheduler.h"
 #include "certpin.h"
+#include "fakeaudiohost.h"
 #include "fakestrmqt.h"
+#include "hostsound.h"
 #include "javarandom.h"
 #include "playtogether.h"
 #include "presentedaudiosink.h"
@@ -89,6 +91,8 @@ public:
     void setMuted(bool muted) override { m_Mutes.push_back(muted); }
     QString route() override { return QStringLiteral("hdmi"); }
 
+    // Its clock runs this many ppm fast (a real device's crystal).
+    void setDriftPpm(double ppm) { m_DriftPpm = ppm; }
     // The output's own delay changes (another device in the chain).
     void setLatency(qint64 latency) { m_Latency = latency; }
     // Added to each timestamp's heard time (a jittery output).
@@ -125,7 +129,7 @@ private:
             return;
         }
         double from = m_Played;
-        double to = m_Played + double(now - m_LastNow) * RATE / 1e9;
+        double to = m_Played + double(now - m_LastNow) * playRate() / 1e9;
         if (to > double(m_Written)) {
             if (from < double(m_Written)) {
                 m_Underruns++;
@@ -133,14 +137,17 @@ private:
             to = double(m_Written);
         }
         for (qint64 n = qint64(std::ceil(from)); double(n) < to; n++) {
-            qint64 at = m_LastNow + qint64((double(n) - from) * 1e9 / RATE) + m_Latency;
+            qint64 at = m_LastNow + qint64((double(n) - from) * 1e9 / playRate()) + m_Latency;
             m_Heard.push_back({m_Values[size_t(n)], at});
         }
         m_Played = to;
         m_LastNow = now;
     }
 
+    double playRate() const { return RATE * (1 + m_DriftPpm / 1e6); }
+
     const qint64* m_Clock;
+    double m_DriftPpm = 0;
     qint64 m_Latency;
     std::function<qint64()> m_StampNoise;
     qint64 m_SilentForNs = 0;
@@ -191,6 +198,97 @@ class AudioSchedulerTest : public QObject
     qint64 m_ConcealFrom = -1;
     qint64 m_ConcealTo = -1;
 
+    // The host's own sound: 10 ms blocks captured from kBaseHost on, frame n
+    // of them heard as (n + 1) / 2^23 (under 1, so never taken for Moonlight's).
+    std::unique_ptr<HostSound> m_Host;
+    std::shared_ptr<std::atomic<bool>> m_HostPlaying;
+    std::shared_ptr<std::atomic<bool>> m_HostStarting;
+    // Blocks are sent from this local time on (-1: none).
+    qint64 m_HostFrom = -1;
+    qint64 m_NextBlock = 0;
+    // Blocks from this one on are captured this much later (the host re-anchored).
+    qint64 m_ShiftFrom = -1;
+    qint64 m_ShiftNs = 0;
+    // Blocks captured in [from, to) (local) come only at `to`, all at once.
+    qint64 m_StallFrom = -1;
+    qint64 m_StallTo = -1;
+
+    static constexpr double kHostScale = 8388608.0;
+
+    qint64 hostCapture(qint64 block) const
+    {
+        return kBaseHost + block * 10 * MS + (m_ShiftFrom >= 0 && block >= m_ShiftFrom ? m_ShiftNs : 0);
+    }
+
+    void sendHostBlocks()
+    {
+        for (;;) {
+            const qint64 captured = hostCapture(m_NextBlock);
+            qint64 arrives = captured - H + kFastest;
+            if (m_StallFrom >= 0 && arrives >= m_StallFrom && arrives < m_StallTo) {
+                arrives = m_StallTo;
+            }
+            if (arrives > m_Now) {
+                return;
+            }
+            std::vector<int32_t> pcm(480 * CH);
+            for (int i = 0; i < 480; i++) {
+                const int32_t v = int32_t((m_NextBlock * 480 + i + 1) << 8);
+                pcm[size_t(i * CH)] = v;
+                pcm[size_t(i * CH + 1)] = v;
+            }
+            m_Host->block(captured, pcm.data(), 480, RATE, CH, 16, arrives + H);
+            m_NextBlock++;
+        }
+    }
+
+    // As worstOff, for the host's frames (heard values under 1).
+    std::pair<qint64, int> worstHostOff(const FakeSink& sink, qint64 from, int delayMs,
+                                        qint64 to = std::numeric_limits<qint64>::max())
+    {
+        qint64 worst = 0;
+        int count = 0;
+        for (const FakeSink::Heard& h : sink.heard()) {
+            if (h.at < from || h.at > to || h.value <= 0 || h.value >= 1) {
+                continue;
+            }
+            const qint64 frame = std::llround(double(h.value) * kHostScale) - 1;
+            const qint64 captured = hostCapture(frame / 480) + (frame % 480) * S / RATE;
+            const qint64 due = captured + delayMs * MS - H;
+            worst = std::max(worst, std::abs(h.at - due));
+            count++;
+        }
+        return {worst, count};
+    }
+
+    // The largest step from one heard frame to the next between from and to.
+    float largestStep(const FakeSink& sink, qint64 from, qint64 to)
+    {
+        float largest = 0;
+        const FakeSink::Heard* before = nullptr;
+        for (const FakeSink::Heard& h : sink.heard()) {
+            if (h.at < from || h.at > to) {
+                continue;
+            }
+            if (before) {
+                largest = std::max(largest, std::abs(h.value - before->value));
+            }
+            before = &h;
+        }
+        return largest;
+    }
+
+    void useHostSound()
+    {
+        const qint64* now = &m_Now;
+        m_Host = std::make_unique<HostSound>([now] { return *now; }, 60);
+        m_HostPlaying = std::make_shared<std::atomic<bool>>(false);
+        m_HostStarting = std::make_shared<std::atomic<bool>>(false);
+        m_Host->setReceiver({[p = m_HostPlaying] { return p->load(); }, [s = m_HostStarting] { return s->load(); },
+                             [] { return QString("the test's"); }});
+        m_Scheduler->setHostSound(m_Host.get());
+    }
+
     void answer(const QByteArray& json)
     {
         m_Server->setSyncAnswer(json);
@@ -219,6 +317,9 @@ class AudioSchedulerTest : public QObject
                 m_Scheduler->arrived(pcm.data(), PACKET, m_NextTs, concealed ? 0 : arrives);
                 m_NextTs += 5;
             }
+            if (m_Host && m_HostFrom >= 0 && m_Now >= m_HostFrom) {
+                sendHostBlocks();
+            }
             for (int turn = 0; turn < 50 && m_Scheduler->pump() == 0; turn++) {
             }
             m_Now += MS;
@@ -233,7 +334,8 @@ class AudioSchedulerTest : public QObject
         qint64 worst = 0;
         int count = 0;
         for (const FakeSink::Heard& h : sink.heard()) {
-            if (h.at < from || h.value <= 0) {
+            // Moonlight's frames are 1 on (the host's own are under 1).
+            if (h.at < from || h.value < 1) {
                 continue;
             }
             qint64 sample = qint64(h.value) - 1;
@@ -278,12 +380,18 @@ private slots:
         m_NextTs = 0;
         m_Random = JavaRandom(7);
         m_ConcealFrom = m_ConcealTo = -1;
+        m_HostFrom = -1;
+        m_NextBlock = 0;
+        m_ShiftFrom = -1;
+        m_ShiftNs = 0;
+        m_StallFrom = m_StallTo = -1;
         makeScheduler();
     }
 
     void cleanup()
     {
         m_Scheduler.reset();
+        m_Host.reset();
         m_Sink.reset();
         m_Together.reset();
         m_Server.reset();
@@ -680,6 +788,33 @@ private slots:
         QVERIFY(!session->audioFor(RATE, 2, PACKET));
     }
 
+    void aSyncSessionSubscribesToTheHostsSound()
+    {
+        FakeAudioHost host;
+        m_Server->setAudioHost([&host] { return host.subscribe(); });
+        QTemporaryDir dir;
+        QSettings settings(dir.filePath("strmlight.conf"), QSettings::IniFormat);
+        Prefs prefs(&settings);
+        QString token = m_Server->pairDevice();
+        prefs.setRemotePairing("127.0.0.1", m_Server->port(), token, CertPin::fetch("127.0.0.1", m_Server->port(), 2000));
+        prefs.setTimePort(m_Server->startTimeService(3 * S));
+        std::shared_ptr<SyncSession> session = SyncSession::forStream(prefs, 0);
+        QVERIFY(session);
+        QVERIFY(session->start());
+        // Stereo 48 kHz, as every sink plays it.
+        QTRY_COMPARE_WITH_TIMEOUT(m_Server->audioBodies().size(), 1, 5000);
+        QVERIFY(m_Server->audioBodies()[0].contains("\"rates\":[48000],\"channels\":2"));
+        QVERIFY(host.hello());
+        QTRY_VERIFY_WITH_TIMEOUT(session->overlayLines().contains("Sound: Moonlight's sound (waiting for StrmQt's sound)"),
+                                 5000);
+        session->stop();
+        // Its hellos stop with the stream.
+        while (host.hello(0)) {
+        }
+        QVERIFY(!host.hello(1500));
+        m_Server->setAudioHost(nullptr);
+    }
+
     void onlyOneSessionIsActive()
     {
         auto make = [this]() {
@@ -825,6 +960,159 @@ private slots:
         QCOMPARE(PresentedTime::onThisClock(rx, liNow, 7 * S), 7 * S - 1500 * 1000LL);
         // A clock behind ours or ahead of it alike.
         QCOMPARE(PresentedTime::onThisClock(9 * S, 10 * S, 3 * S), 2 * S);
+    }
+
+    // The host's own sound (HostSound)
+
+    void theHostsSoundPlaysAtCapturePlusD()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(10 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(m_Scheduler->playingAtD());
+        // No Moonlight base needed: timed by capture, trimmed, never nudged.
+        auto [worst, count] = worstHostOff(*m_Sink, 6 * S, 300);
+        QVERIFY(count > 100'000);
+        QVERIFY2(worst < 100'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+        QCOMPARE(m_Scheduler->nudges(), 0);
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+        // Told back: D less what follows the take (the sink's 20 ms and
+        // packet beyond aheadMs), so the receiver conceals by when it is needed.
+        NEAR(m_Host->delayNs(), 275 * MS, 2 * MS);
+        // Moonlight's sound is not queued meanwhile.
+        auto [moonWorst, moonCount] = worstOff(*m_Sink, 2 * S, 300);
+        Q_UNUSED(moonWorst);
+        QCOMPARE(moonCount, 0);
+    }
+
+    void aDriftingSinkIsTrimmedNotNudged()
+    {
+        useHostSound();
+        m_Sink->setDriftPpm(120);
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(80 * S);
+        // In step the host's sound is resampled by a few ppm: no frame is
+        // left out or played twice. The trim's PI (100 ppm/ms, 5 ppm/ms*s,
+        // Android's) takes the error down slowly: about 1 ms 20 s in, a
+        // quarter of that a minute later.
+        QCOMPARE(m_Scheduler->nudges(), 0);
+        auto [early, earlyCount] = worstHostOff(*m_Sink, 20 * S, 300, 30 * S);
+        auto [worst, count] = worstHostOff(*m_Sink, 70 * S, 300);
+        QVERIFY(earlyCount > 300'000);
+        QVERIFY(count > 300'000);
+        QVERIFY2(worst < early / 2, qPrintable(QString("%1 us, then %2 us off D").arg(early / 1e3).arg(worst / 1e3)));
+        QVERIFY2(worst < 300'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+    }
+
+    void asSoonAsItCanTheHostsDelayIsNone()
+    {
+        useHostSound();
+        answer(answerFor(0, 0, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(4 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(!m_Scheduler->playingAtD());
+        QCOMPARE(m_Host->delayNs(), 0LL);
+        auto [worst, count] = worstHostOff(*m_Sink, 2 * S, 0);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 100 * MS, qPrintable(QString("heard %1 ms after capture").arg(worst / 1e6)));
+    }
+
+    void switchingSourcesCrossfadesBothWays()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        m_HostFrom = 0;
+        runUntil(4 * S);
+        QVERIFY(!m_Scheduler->onHostSound());
+        *m_HostPlaying = true;
+        runUntil(7 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        *m_HostPlaying = false;
+        runUntil(10 * S);
+        QVERIFY(!m_Scheduler->onHostSound());
+        // Moonlight's frames are heard as their numbers (up to ~500 000 here),
+        // the host's under 1: a switch with no crossfade is a step of the
+        // whole level; faded over 20 ms (960 frames), it is a thousandth.
+        const float step = largestStep(*m_Sink, 3500 * MS, 10 * S);
+        QVERIFY2(step < 1000, qPrintable(QString("a step of %1").arg(step)));
+        // Each source plays at D on its own side of the switch.
+        // (Until the switch back, whose fade-in starts under 1 too.)
+        auto [hostWorst, hostCount] = worstHostOff(*m_Sink, 5500 * MS, 300, 7 * S);
+        QVERIFY(hostCount > 50'000);
+        QVERIFY2(hostWorst < MS, qPrintable(QString("%1 ms off D").arg(hostWorst / 1e6)));
+    }
+
+    void moonlightsBaseIsKeptWhileTheHostsSoundPlays()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        m_HostFrom = 0;
+        *m_HostPlaying = true;
+        runUntil(6 * S);
+        *m_HostPlaying = false;
+        runUntil(10 * S);
+        // Back on Moonlight's sound, at D at once, from the base kept meanwhile.
+        auto [worst, count] = worstOff(*m_Sink, 7 * S, 300);
+        QVERIFY(count > 100'000);
+        QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+    }
+
+    void aHostBlockHeardWhollyLateIsDropped()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        // Half a second of blocks comes at once, the first 200 ms of them past due.
+        m_StallFrom = 5 * S;
+        m_StallTo = 5500 * MS;
+        runUntil(10 * S);
+        QVERIFY(m_Scheduler->pastDue() > 0);
+        // And no backlog: back at D straight after.
+        auto [worst, count] = worstHostOff(*m_Sink, 7 * S, 300);
+        QVERIFY(count > 100'000);
+        QVERIFY2(worst < 100'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+    }
+
+    void aStepInTheHostsCaptureTimeIsTakenOutAtOnce()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(5 * S);
+        const int jumps = m_Scheduler->jumps();
+        // The host re-anchored its timeline 8 ms on: under jumpMs, but a
+        // step, so waited out at once rather than trimmed for seconds.
+        m_ShiftFrom = m_NextBlock + 10;
+        m_ShiftNs = 8 * MS;
+        runUntil(7 * S);
+        QVERIFY(m_Scheduler->jumps() > jumps);
+        auto [worst, count] = worstHostOff(*m_Sink, 5600 * MS, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 100'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+    }
+
+    void aJoinerWaitsWhileTheHostsSoundStarts()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        // Subscribed, no block yet: Moonlight's sound at D does not decide the join.
+        *m_HostStarting = true;
+        runUntil(10 * S);
+        QVERIFY(!m_Sink->mutes().empty());
+        QCOMPARE(m_Sink->mutes().back(), true);
+        // The host's sound fell back: decided on Moonlight's.
+        *m_HostStarting = false;
+        runUntil(16 * S);
+        QCOMPARE(m_Sink->mutes().back(), false);
     }
 
     void presentedTimeFollowsTheGraphDelay()
