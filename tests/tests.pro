@@ -18,6 +18,7 @@ include(../app/strmqt/platform/platform.pri)
 SOURCES += \
     main.cpp \
     testcert.cpp \
+    fakeaudiohost.cpp \
     fakestrmqt.cpp \
     tst_discovery.cpp \
     tst_logic.cpp \
@@ -32,12 +33,14 @@ SOURCES += \
     tst_audiodecoder.cpp \
     tst_chirp.cpp \
     tst_capture.cpp \
-    tst_audiosubscribe.cpp
+    tst_audiosubscribe.cpp \
+    tst_strmqtaudio.cpp
 
 RESOURCES += vectors/vectors.qrc
 
 HEADERS += \
     testcert.h \
+    fakeaudiohost.h \
     fakestrmqt.h \
     javarandom.h \
     testutil.h \

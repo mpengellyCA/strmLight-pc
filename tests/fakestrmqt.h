@@ -9,6 +9,7 @@
 #include <QStringList>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -89,8 +90,10 @@ public:
     // syncDelayMs, with two players.
     void setSyncAnswer(const QByteArray& answer);
     // What POST /api/strmlight/audio answers (the subscribe to the host's own
-    // sound); empty is a 404, a StrmQt whose sound is off or that is older.
+    // sound): `answer` when set, else what the audio host answers; with
+    // neither, a 404 (a StrmQt whose sound is off, or that is older).
     void setAudioAnswer(const QByteArray& answer);
+    void setAudioHost(std::function<QByteArray()> answerer);
     QStringList audioBodies();
 
     QStringList actions();
@@ -144,6 +147,7 @@ private:
     QStringList m_PairBodies;
     QStringList m_SyncBodies;
     QByteArray m_AudioAnswer;
+    std::function<QByteArray()> m_AudioHost;
     QStringList m_AudioBodies;
     QByteArray m_SyncAnswer;
     QStringList m_SettingsPosts;

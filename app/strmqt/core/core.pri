@@ -21,6 +21,7 @@ SOURCES += \
     $$PWD/prefs.cpp \
     $$PWD/serialexecutor.cpp \
     $$PWD/streampreset.cpp \
+    $$PWD/strmqtaudio.cpp \
     $$PWD/strmqtclient.cpp \
     $$PWD/sunshinevouch.cpp \
     $$PWD/syncsession.cpp \
@@ -48,6 +49,7 @@ HEADERS += \
     $$PWD/serialexecutor.h \
     $$PWD/streampairer.h \
     $$PWD/streampreset.h \
+    $$PWD/strmqtaudio.h \
     $$PWD/strmqtclient.h \
     $$PWD/sunshinevouch.h \
     $$PWD/syncsession.h \

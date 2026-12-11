@@ -442,7 +442,8 @@ private slots:
         StrmQtClient::SyncAnswer reply = StrmQtClient::subscribeAudio(http, token, body);
         QVERIFY(reply.ok);
         QCOMPARE(reply.body, answer);
-        QCOMPARE(m_Server->audioBodies(), QStringList{QString::fromUtf8(body)});
+        const QStringList both{"{}", QString::fromUtf8(body)};
+        QCOMPARE(m_Server->audioBodies(), both);
         QCOMPARE(StrmQtClient::subscribeAudio(http, QString(), body).status, 401);
     }
 };

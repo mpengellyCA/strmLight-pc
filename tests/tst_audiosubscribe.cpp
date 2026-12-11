@@ -173,14 +173,14 @@ private slots:
         QCOMPARE(outcome(answered(401, {}), c).why, QString("StrmQt did not answer"));
         QCOMPARE(outcome(answered(200, "{\"format\":\"none\",\"why\":\"the host's sound is not running\"}"), c).why,
                  QString("the host's sound is not running"));
-        QCOMPARE(outcome(answered(200, R"({"format":"none"})"), c).why, QString("StrmQt sends this TV no sound"));
+        QCOMPARE(outcome(answered(200, R"({"format":"none"})"), c).why, QString("StrmQt sends this PC no sound"));
         QCOMPARE(outcome(answered(200, "{not json"), c).why, QString("StrmQt's answer was not understood"));
         QCOMPARE(outcome(answered(200, "[]"), c).why, QString("StrmQt's answer was not understood"));
         QJsonObject at96 = json(kAnswer);
         at96.insert("rate", 96000);
         at96.insert("blockFrames", 960);
         QCOMPARE(outcome(answered(200, QJsonDocument(at96).toJson()), c).why,
-                 QString("StrmQt answered with sound this TV did not ask for"));
+                 QString("StrmQt answered with sound this PC did not ask for"));
         const Subscribed good = outcome(answered(200, kAnswer), c);
         QVERIFY(good.answer);
         QVERIFY(good.why.isEmpty());

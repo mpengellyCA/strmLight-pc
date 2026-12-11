@@ -176,7 +176,7 @@ Subscribed outcome(const StrmQtClient::SyncAnswer& reply, const Can& can)
     }
     const QJsonObject a = doc.object();
     if (a.value("format") == QJsonValue("none")) {
-        out.why = a.value("why").isString() ? a.value("why").toString() : QStringLiteral("StrmQt sends this TV no sound");
+        out.why = a.value("why").isString() ? a.value("why").toString() : QStringLiteral("StrmQt sends this PC no sound");
         return out;
     }
     const std::optional<Answer> s = parse(a);
@@ -186,7 +186,7 @@ Subscribed outcome(const StrmQtClient::SyncAnswer& reply, const Can& can)
     }
     if (!asked(*s, can)) {
         // Not greeted, so the host lets the session expire.
-        out.why = QStringLiteral("StrmQt answered with sound this TV did not ask for");
+        out.why = QStringLiteral("StrmQt answered with sound this PC did not ask for");
         return out;
     }
     out.answer = s;

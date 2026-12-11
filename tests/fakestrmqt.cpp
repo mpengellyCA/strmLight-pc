@@ -485,6 +485,12 @@ void FakeStrmQt::setAudioAnswer(const QByteArray& answer)
     m_AudioAnswer = answer;
 }
 
+void FakeStrmQt::setAudioHost(std::function<QByteArray()> answerer)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_AudioHost = std::move(answerer);
+}
+
 QStringList FakeStrmQt::audioBodies()
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -494,7 +500,11 @@ QStringList FakeStrmQt::audioBodies()
 QPair<int, QByteArray> FakeStrmQt::audio(const Request& request)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    if (m_AudioAnswer.isEmpty()) {
+    if (request.method == "POST") {
+        // Every subscribe is counted, a 404's too: a player's retries are seen.
+        m_AudioBodies.append(QString::fromUtf8(request.body));
+    }
+    if (m_AudioAnswer.isEmpty() && !m_AudioHost) {
         // The host's sound is off: the path falls through, as on the real host.
         return {404, "{\"error\":\"Unknown endpoint\"}"};
     }
@@ -507,6 +517,5 @@ QPair<int, QByteArray> FakeStrmQt::audio(const Request& request)
     if (requirePin && !authorized(request)) {
         return {401, "{\"error\":\"Unauthorized\"}"};
     }
-    m_AudioBodies.append(QString::fromUtf8(request.body));
-    return {200, m_AudioAnswer};
+    return {200, m_AudioAnswer.isEmpty() ? m_AudioHost() : m_AudioAnswer};
 }
