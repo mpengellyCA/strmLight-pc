@@ -24,7 +24,7 @@ jobs:
       - name: Install OpenSSL, PipeWire and SDL
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev pkg-config libpipewire-0.3-dev pipewire-bin libsdl2-dev
+          sudo apt-get install -y libssl-dev pkg-config libpipewire-0.3-dev pipewire-bin libsdl2-dev libopus-dev
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4

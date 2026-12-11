@@ -9,7 +9,7 @@ CONFIG += c++17 console testcase no_testcase_installs
 CONFIG -= app_bundle
 
 CONFIG += link_pkgconfig
-PKGCONFIG += openssl
+PKGCONFIG += openssl opus
 
 include(../app/strmqt/core/core.pri)
 include(../app/strmqt/sync/sync.pri)
@@ -28,7 +28,8 @@ SOURCES += \
     tst_clock.cpp \
     tst_audioscheduler.cpp \
     tst_audiopacket.cpp \
-    tst_flacframes.cpp
+    tst_flacframes.cpp \
+    tst_audiodecoder.cpp
 
 RESOURCES += vectors/vectors.qrc
 
@@ -36,4 +37,5 @@ HEADERS += \
     testcert.h \
     fakestrmqt.h \
     javarandom.h \
-    testutil.h
+    testutil.h \
+    flacvectors.h

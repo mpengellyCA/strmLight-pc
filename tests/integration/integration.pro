@@ -9,7 +9,7 @@ CONFIG += c++17 console testcase no_testcase_installs
 CONFIG -= app_bundle
 
 CONFIG += link_pkgconfig
-PKGCONFIG += openssl libpipewire-0.3 sdl2
+PKGCONFIG += openssl opus libpipewire-0.3 sdl2
 
 APP = $$PWD/../../app
 include($$APP/strmqt/core/core.pri)

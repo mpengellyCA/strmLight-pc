@@ -12,6 +12,7 @@ int runClockTests(int argc, char** argv);
 int runAudioSchedulerTests(int argc, char** argv);
 int runAudioPacketTests(int argc, char** argv);
 int runFlacFramesTests(int argc, char** argv);
+int runAudioDecoderTests(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -27,5 +28,6 @@ int main(int argc, char** argv)
     failed += runAudioSchedulerTests(argc, argv) != 0;
     failed += runAudioPacketTests(argc, argv) != 0;
     failed += runFlacFramesTests(argc, argv) != 0;
+    failed += runAudioDecoderTests(argc, argv) != 0;
     return failed;
 }
