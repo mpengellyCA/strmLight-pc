@@ -140,7 +140,10 @@ std::optional<Answer> parse(const QJsonObject& a)
 bool asked(const Answer& s, const std::optional<Can>& can)
 {
     const int format = int(s.format);
-    return can && format >= 1 && format <= 5 && can->rates.count(s.rate) != 0 && s.blockFrames == s.rate / 100;
+    // Beyond Android: the channels and format too. Android's Can may list 2.1, the PC's never does, and
+    // its writer lays the host's sound into a stereo sink (a reconfigured host's 2.1 is refused, not cut).
+    return can && format >= 1 && format <= 5 && can->rates.count(s.rate) != 0 && s.blockFrames == s.rate / 100
+           && s.channels <= can->maxChannels && can->formats.count(s.formatName) != 0;
 }
 
 QString family(const QString& formatName)

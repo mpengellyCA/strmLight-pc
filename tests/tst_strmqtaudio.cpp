@@ -1351,7 +1351,8 @@ private slots:
     void flacFromTheHostIsHeardAsTheReferencePcm()
     {
         m_Host->setFormat("flac16", 48000, 2, 480);
-        start();
+        // A player that lists FLAC: one that does not refuses a FLAC answer.
+        startWith(makeCan({"pcm16", "opus", "flac16"}, {48000, 44100}, 3), [n = m_Now] { return n->load(); });
         HELLO(h);
         const std::vector<Block> vectors = ::blocks("flac-16-48000-2.json");
         for (size_t s = 0; s < vectors.size(); s++) {

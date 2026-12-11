@@ -165,6 +165,24 @@ private slots:
         }
     }
 
+    void anAnswerWithMoreChannelsOrAnotherFormatIsRefused()
+    {
+        // The host was reconfigured: what the player did not ask for is not played.
+        const Can c = can({"pcm16", "opus"}, {48000}, 2);
+        Answer surround = session(48000, 480);
+        surround.channels = 3;
+        QVERIFY(!asked(surround, c));
+        Answer flac = session(48000, 480);
+        flac.format = Format::Flac24;
+        flac.formatName = "flac24";
+        QVERIFY(!asked(flac, c));
+        // The PC's own: a 2.1 FLAC answer is refused, a stereo one taken.
+        flac.channels = 3;
+        QVERIFY(!asked(flac, Can::pc()));
+        flac.channels = 2;
+        QVERIFY(asked(flac, Can::pc()));
+    }
+
     void theSubscribeAnswersAreSaid()
     {
         const Can c = Can::pc();
