@@ -199,9 +199,27 @@ Flickable {
                     stepSize: 5
                     snapMode: Slider.SnapAlways
                     value: StrmLight.hostOnline ? StrmLight.hostOffsetMs : StrmLight.soundOffsetMs
-                    // On the host: once, when let go. Here: as it moves.
-                    onMoved: if (!StrmLight.hostOnline) StrmLight.soundOffsetMs = value
-                    onPressedChanged: if (!pressed && StrmLight.hostOnline) StrmLight.setHostOffsetMs(value)
+                    // Here: as it moves. On the host: once, when let go of; or,
+                    // moved by the keys or a gamepad (no press), once they rest.
+                    onMoved: {
+                        if (!StrmLight.hostOnline) {
+                            StrmLight.soundOffsetMs = value
+                        } else if (!pressed) {
+                            hostOffsetRest.restart()
+                        }
+                    }
+                    onPressedChanged: {
+                        if (!pressed && StrmLight.hostOnline) {
+                            hostOffsetRest.stop()
+                            StrmLight.setHostOffsetMs(value)
+                        }
+                    }
+
+                    Timer {
+                        id: hostOffsetRest
+                        interval: 400
+                        onTriggered: StrmLight.setHostOffsetMs(soundOffsetSlider.value)
+                    }
                 }
 
                 Label {
