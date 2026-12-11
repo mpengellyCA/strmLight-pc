@@ -143,6 +143,7 @@ void SyncSession::stop()
     std::shared_ptr<AudioScheduler> audio;
     std::vector<std::function<void()>> onStop;
     std::unique_ptr<audio::StrmQtAudio> receiver;
+    HostSound* sound = nullptr;
     {
         std::lock_guard<std::mutex> lock(m_Lock);
         if (m_Stopped) {
@@ -152,6 +153,11 @@ void SyncSession::stop()
         audio = std::move(m_Audio);
         onStop.swap(m_OnStop);
         receiver = std::move(m_Receiver);
+        sound = m_HostSound.get();
+    }
+    if (sound) {
+        // The HostSound outlives the receiver: it asks nothing more of it.
+        sound->setAudio(nullptr);
     }
     if (receiver) {
         // Nothing reaches the HostSound once this returns.

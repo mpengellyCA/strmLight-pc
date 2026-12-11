@@ -1194,6 +1194,30 @@ private slots:
         QCOMPARE(bodies(), 2);
     }
 
+    void stopWaitsForACallThroughCurrent()
+    {
+        start();
+        std::atomic<bool> entered{false};
+        std::atomic<bool> returned{false};
+        std::thread caller([&]() {
+            StrmQtAudio::withCurrent([&](StrmQtAudio& running) {
+                entered = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                returned = true;
+                (void)running.status();
+            });
+        });
+        while (!entered) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        // Settings is calling into the stream: its stop() (and so its
+        // freeing) waits until the call is done.
+        m_Audio->stop();
+        QVERIFY(returned.load());
+        caller.join();
+        QVERIFY(!StrmQtAudio::withCurrent([](StrmQtAudio&) {}));
+    }
+
     void aWantThatMatchesIsIgnored()
     {
         start();

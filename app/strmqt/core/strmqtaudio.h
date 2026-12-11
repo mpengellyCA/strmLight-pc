@@ -152,8 +152,9 @@ public:
     StrmQtAudio(const StrmQtAudio&) = delete;
     StrmQtAudio& operator=(const StrmQtAudio&) = delete;
 
-    // The stream running now, for Settings; null after its stop().
-    static StrmQtAudio* current();
+    // Runs `call` on the stream running now (for Settings), if any; its stop() waits for
+    // the call to return, so the stream is not freed under it. False with none.
+    static bool withCurrent(const std::function<void(StrmQtAudio&)>& call);
 
     // Nothing reaches the Sink once this returns.
     void stop();

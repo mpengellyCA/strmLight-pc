@@ -825,6 +825,9 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(session->overlayLines().contains("Sound: Moonlight's sound (waiting for StrmQt's sound)"),
                                  5000);
         session->stop();
+        // The HostSound outlives the receiver: it says so, and asks nothing of it.
+        QVERIFY2(session->overlayLines().contains("Sound: Moonlight's sound (StrmQt's sound did not start)"),
+                 qPrintable(session->overlayLines()));
         // Its hellos stop with the stream.
         while (host.hello(0)) {
         }

@@ -196,17 +196,16 @@ bool HostSettings::setFormat(const QString& f)
             StrmQtClient::postSettings(*h, m_Token, "{\"format\":\"" + f.toUtf8() + "\"}");
     const bool ok = take(reply.status, reply.unknown, reply.ok ? reply.body : QByteArray());
     if (ok) {
-        if (audio::StrmQtAudio* running = audio::StrmQtAudio::current()) {
-            running->formatChanged();
-        }
+        audio::StrmQtAudio::withCurrent([](audio::StrmQtAudio& running) { running.formatChanged(); });
     }
     return ok;
 }
 
 QString HostSettings::streamStatus()
 {
-    audio::StrmQtAudio* running = audio::StrmQtAudio::current();
-    return running ? running->status() : QString();
+    QString status;
+    audio::StrmQtAudio::withCurrent([&status](audio::StrmQtAudio& running) { status = running.status(); });
+    return status;
 }
 
 QStringList HostSettings::formatChoices(const QString& chosen)

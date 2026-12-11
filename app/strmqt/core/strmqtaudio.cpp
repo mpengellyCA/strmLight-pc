@@ -32,6 +32,8 @@ constexpr qint64 kMs = 1'000'000;
 constexpr qint64 kNoDue = std::numeric_limits<qint64>::min();
 
 std::atomic<StrmQtAudio*> g_Current{nullptr};
+// Held through a call by withCurrent() and while stop() clears g_Current.
+std::mutex g_CurrentLock;
 
 // seq - from as a signed 32-bit difference, so it holds across the wrap.
 int diff(qint64 seq, qint64 from)
@@ -199,7 +201,10 @@ std::unique_ptr<StrmQtAudio> StrmQtAudio::start(QString host, Can can, QString f
                                                        std::move(hostNowNs), std::move(delayNs), std::move(env),
                                                        std::move(socket)));
     audio->m_Thread = std::thread([a = audio.get()] { a->run(); });
-    g_Current = audio.get();
+    {
+        std::lock_guard<std::mutex> lock(g_CurrentLock);
+        g_Current = audio.get();
+    }
     return audio;
 }
 
@@ -219,15 +224,25 @@ StrmQtAudio::~StrmQtAudio()
     stop();
 }
 
-StrmQtAudio* StrmQtAudio::current()
+bool StrmQtAudio::withCurrent(const std::function<void(StrmQtAudio&)>& call)
 {
-    return g_Current.load();
+    std::lock_guard<std::mutex> lock(g_CurrentLock);
+    StrmQtAudio* running = g_Current.load();
+    if (!running) {
+        return false;
+    }
+    call(*running);
+    return true;
 }
 
 void StrmQtAudio::stop()
 {
-    StrmQtAudio* self = this;
-    g_Current.compare_exchange_strong(self, nullptr);
+    {
+        // A call in progress through withCurrent() is let finish first.
+        std::lock_guard<std::mutex> lock(g_CurrentLock);
+        StrmQtAudio* self = this;
+        g_Current.compare_exchange_strong(self, nullptr);
+    }
     m_Stopped = true;
     {
         std::lock_guard<std::mutex> lock(m_SocketLock);
