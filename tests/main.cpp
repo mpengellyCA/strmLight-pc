@@ -14,6 +14,7 @@ int runAudioPacketTests(int argc, char** argv);
 int runFlacFramesTests(int argc, char** argv);
 int runAudioDecoderTests(int argc, char** argv);
 int runChirpTests(int argc, char** argv);
+int runCaptureTests(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -31,5 +32,6 @@ int main(int argc, char** argv)
     failed += runFlacFramesTests(argc, argv) != 0;
     failed += runAudioDecoderTests(argc, argv) != 0;
     failed += runChirpTests(argc, argv) != 0;
+    failed += runCaptureTests(argc, argv) != 0;
     return failed;
 }

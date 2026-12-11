@@ -9,6 +9,7 @@ SOURCES += \
     $$PWD/chirpschedule.cpp \
     $$PWD/clockestimate.cpp \
     $$PWD/delaymove.cpp \
+    $$PWD/drifttrim.cpp \
     $$PWD/flacframes.cpp \
     $$PWD/glideplan.cpp \
     $$PWD/joingate.cpp \
@@ -27,6 +28,7 @@ HEADERS += \
     $$PWD/chirpschedule.h \
     $$PWD/clockestimate.h \
     $$PWD/delaymove.h \
+    $$PWD/drifttrim.h \
     $$PWD/flacframes.h \
     $$PWD/glideplan.h \
     $$PWD/joingate.h \
