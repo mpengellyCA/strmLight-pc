@@ -862,8 +862,6 @@ private slots:
     }
 
     // --- LatencyStats ---
-    // theScheduleTakesANewReportWindow needs MediaSchedule and comes with the
-    // Linux wiring plan.
 
     void percentilesOfAKnownSpread()
     {
