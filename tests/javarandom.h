@@ -17,7 +17,7 @@ public:
         do {
             bits = next(31);
             val = bits % bound;
-        } while (bits - val + (bound - 1) < 0);
+        } while (int(uint32_t(bits) - uint32_t(val) + uint32_t(bound - 1)) < 0); // Java's int wrap
         return val;
     }
 

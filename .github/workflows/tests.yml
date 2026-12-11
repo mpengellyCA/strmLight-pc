@@ -36,6 +36,8 @@ jobs:
       # The same script runs these locally (scripts/ci-local.sh).
       - name: Build and run the tests
         run: JOBS=4 scripts/ci-local.sh tests
+      - name: Unit tests under UBSan
+        run: JOBS=4 scripts/ci-local.sh ubsan
 
       - name: Build and run the integration tests (a private PipeWire)
         run: JOBS=4 scripts/ci-local.sh integration

@@ -7,6 +7,7 @@ SOURCES += \
     $$PWD/capturehelpers.cpp \
     $$PWD/clockestimate.cpp \
     $$PWD/delaymove.cpp \
+    $$PWD/flacframes.cpp \
     $$PWD/glideplan.cpp \
     $$PWD/joingate.cpp \
     $$PWD/latencystats.cpp \
@@ -22,6 +23,7 @@ HEADERS += \
     $$PWD/capturehelpers.h \
     $$PWD/clockestimate.h \
     $$PWD/delaymove.h \
+    $$PWD/flacframes.h \
     $$PWD/glideplan.h \
     $$PWD/joingate.h \
     $$PWD/latencystats.h \

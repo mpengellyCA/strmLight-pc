@@ -2,11 +2,12 @@
 # StrmQt fork: the Linux CI jobs, run the same way here as on GitHub
 # (.github/workflows/tests.yml calls this script for its jobs).
 #
-#   scripts/ci-local.sh                 tests, integration, app
+#   scripts/ci-local.sh                 tests, ubsan, integration, app
 #   scripts/ci-local.sh tests integration
 #
 # Jobs:
 #   tests        the unit tests (strmlight-tests), with the fake StrmQt host
+#   ubsan        the unit tests built with -fsanitize=undefined; any report fails
 #   integration  the headless integration tests: the PipeWire sink, the
 #                synced audio renderer and the video queue, against a
 #                private PipeWire daemon (its own socket in a temporary
@@ -34,7 +35,7 @@ QMAKE="${QMAKE:-$(command -v qmake6 || command -v qmake)}"
 
 jobs=("$@")
 if [ ${#jobs[@]} -eq 0 ]; then
-    jobs=(tests integration app)
+    jobs=(tests ubsan integration app)
 fi
 
 waitForOtherBuilds() {
@@ -62,6 +63,18 @@ job_tests() {
     rm -rf "$BUILD/tests"
     build "$BUILD/tests" "$ROOT/tests/tests.pro" || return 1
     QT_QPA_PLATFORM=offscreen ./strmlight-tests
+}
+
+job_ubsan() {
+    # The unit tests again with -fsanitize=undefined: the ported decoders read
+    # bytes off the network, and Java's int wrap is undefined in C++.
+    rm -rf "$BUILD/ubsan"
+    build "$BUILD/ubsan" "$ROOT/tests/tests.pro" \
+        "QMAKE_CXXFLAGS+=-fsanitize=undefined" "QMAKE_LFLAGS+=-fsanitize=undefined" || return 1
+    QT_QPA_PLATFORM=offscreen ./strmlight-tests >run.log 2>&1
+    local rc=$?
+    grep -E "runtime error" run.log | sort | uniq -c
+    [ $rc = 0 ] && ! grep -q "runtime error" run.log
 }
 
 job_integration() {
