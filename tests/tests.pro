@@ -29,7 +29,8 @@ SOURCES += \
     tst_audioscheduler.cpp \
     tst_audiopacket.cpp \
     tst_flacframes.cpp \
-    tst_audiodecoder.cpp
+    tst_audiodecoder.cpp \
+    tst_chirp.cpp
 
 RESOURCES += vectors/vectors.qrc
 

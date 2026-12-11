@@ -5,6 +5,8 @@ INCLUDEPATH += $$PWD
 
 SOURCES += \
     $$PWD/capturehelpers.cpp \
+    $$PWD/chirp.cpp \
+    $$PWD/chirpschedule.cpp \
     $$PWD/clockestimate.cpp \
     $$PWD/delaymove.cpp \
     $$PWD/flacframes.cpp \
@@ -21,6 +23,8 @@ SOURCES += \
 
 HEADERS += \
     $$PWD/capturehelpers.h \
+    $$PWD/chirp.h \
+    $$PWD/chirpschedule.h \
     $$PWD/clockestimate.h \
     $$PWD/delaymove.h \
     $$PWD/flacframes.h \
