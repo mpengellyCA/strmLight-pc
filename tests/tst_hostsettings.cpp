@@ -251,6 +251,34 @@ private slots:
         QCOMPARE(host->calibratedAt("hdmi"), QString("2026-11-19T14:03:22Z"));
     }
 
+    void whatTheControllerLearnsLaterIsUsed()
+    {
+        // Made once for the pairing, before any stream: what changes after
+        // (a stream starting, the route it played to) is read when asked.
+        auto live = std::make_shared<HostSettings::Live>();
+        live->setRoute("hdmi");
+        auto host = HostSettings::forLive("127.0.0.1", m_Server->port(), m_Fingerprint, m_Token, live);
+        QCOMPARE(host->route(), QString("hdmi"));
+        live->setRoute("bt");
+        QCOMPARE(host->route(), QString("bt"));
+        QVERIFY(host->load());
+        QVERIFY(host->setOffset(host->route(), 40));
+        QCOMPARE(m_Server->settingsPosts().value(0), QString("{\"route\":\"bt\",\"offsetMs\":40}"));
+
+        m_Server->setSyncAnswer("{\"delayMs\":0,\"settings\":{\"synced\":true,\"offsets\":{\"hdmi\":12},\"migrated\":true}}");
+        auto together = std::make_shared<PlayTogether>(
+                "127.0.0.1", m_Server->port(), m_Fingerprint, m_Token, [] { return 0; }, [] { return 0LL; });
+        QVERIFY(together->tick());
+        live->setTogether(together);
+        QCOMPARE(host->route(), together->route());
+        QVERIFY(host->load());
+        QCOMPARE(host->offsetMs("hdmi"), 12);
+        // Held weakly: the stream's end frees it, and the route is the saved one again.
+        live->setTogether(nullptr);
+        together.reset();
+        QCOMPARE(host->route(), QString("bt"));
+    }
+
     void aStreamingTvEditsThroughItsStream()
     {
         m_Server->setSyncAnswer("{\"delayMs\":0,\"settings\":{\"synced\":true,\"offsets\":{\"hdmi\":12},\"migrated\":true}}");

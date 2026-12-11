@@ -229,6 +229,7 @@ private:
 
     HostView m_Host;
     std::shared_ptr<StrmQt::HostSettings> m_HostSettings;
+    std::shared_ptr<StrmQt::HostSettings::Live> m_HostLive = std::make_shared<StrmQt::HostSettings::Live>();
     QString m_HostSettingsKey;
     std::unique_ptr<StrmQt::SerialExecutor> m_HostSettingsThread;
 };

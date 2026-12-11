@@ -33,6 +33,26 @@ public:
     // output that passes it through, which the PC does not offer.
     static const QStringList kFormats;
 
+    // What the app learns after a HostSettings is made, set on its thread and
+    // read on the settings thread: the route the last stream played to, and
+    // the stream running now (held weakly: its end frees it).
+    class Live
+    {
+    public:
+        void setRoute(const QString& route);
+        void setTogether(const std::shared_ptr<PlayTogether>& together);
+        QString route() const;
+        std::shared_ptr<PlayTogether> together() const;
+
+    private:
+        mutable std::mutex m_Lock;
+        QString m_Route = QStringLiteral("other");
+        std::weak_ptr<PlayTogether> m_Together;
+    };
+    // One that reads `live` each time it is asked.
+    static std::unique_ptr<HostSettings> forLive(QString host, int port, QString fingerprint, QString token,
+                                                 std::shared_ptr<Live> live);
+
     // host empty: nothing paired. route: the output a stream would use with
     // none running. together: the running stream's PlayTogether, or null.
     HostSettings(QString host, int port, QString fingerprint, QString token, std::function<QString()> route,

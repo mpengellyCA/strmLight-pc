@@ -183,6 +183,8 @@ StrmLightController::StrmLightController(QObject* parent)
     : QObject(parent)
 {
     s_Instance = this;
+    // Settings edits the offset of the route the last stream played to.
+    m_HostLive->setRoute(m_Prefs.lastRoute());
     m_QuietSearch.setInterval(FirstRun::kQuietSearchMs);
     m_QuietSearch.setSingleShot(true);
     QObject::connect(&m_QuietSearch, &QTimer::timeout, this, [this]() {
@@ -309,15 +311,10 @@ void StrmLightController::refreshHostSettings()
     // A new pairing since the last: a new HostSettings for it.
     const QString key = m_Prefs.remoteHost() + '|' + m_Prefs.certFingerprint() + '|' + m_Prefs.token();
     if (!m_HostSettings || m_HostSettingsKey != key) {
-        std::weak_ptr<StrmQt::SyncSession> sync = m_Sync;
-        const QString lastRoute = m_Prefs.lastRoute();
-        m_HostSettings = std::make_shared<StrmQt::HostSettings>(
-                m_Prefs.remoteHost(), m_Prefs.remotePort(), m_Prefs.certFingerprint(), m_Prefs.token(),
-                [lastRoute]() { return lastRoute; },
-                [sync]() {
-                    std::shared_ptr<StrmQt::SyncSession> s = sync.lock();
-                    return s ? s->sharedTogether() : std::shared_ptr<StrmQt::PlayTogether>();
-                });
+        // The route and the running stream are read from m_HostLive each
+        // time: they change after this is made (streamEnded, startStream).
+        m_HostSettings = StrmQt::HostSettings::forLive(m_Prefs.remoteHost(), m_Prefs.remotePort(),
+                                                       m_Prefs.certFingerprint(), m_Prefs.token(), m_HostLive);
         m_HostSettingsKey = key;
     }
     onHostSettings([](StrmQt::HostSettings& host) { return host.load(); });
@@ -969,6 +966,7 @@ void StrmLightController::startStream(const NvApp& app)
     if (m_Sync) {
         m_Sync->start();
     }
+    m_HostLive->setTogether(m_Sync ? m_Sync->sharedTogether() : nullptr);
     auto* session = new Session(m_Computer.get(), launch, StreamingPreferences::get());
     QQmlEngine::setObjectOwnership(session, QQmlEngine::JavaScriptOwnership);
     // Session keeps a raw pointer to the computer, and pairing again may
@@ -999,7 +997,9 @@ void StrmLightController::streamEnded(int reason, const QString& error)
     if (m_Sync && m_Sync->together()) {
         // Settings edits this route's offset until the next stream.
         m_Prefs.setLastRoute(m_Sync->together()->route());
+        m_HostLive->setRoute(m_Prefs.lastRoute());
     }
+    m_HostLive->setTogether(nullptr);
     m_Sync.reset();
     if (m_StreamWasUp && m_StreamUp.elapsed() >= Backoff::kStableStreamMs) {
         m_Backoff.reset();

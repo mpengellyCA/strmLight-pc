@@ -23,6 +23,38 @@ HostSettings::HostSettings(QString host, int port, QString fingerprint, QString 
 
 HostSettings::~HostSettings() = default;
 
+void HostSettings::Live::setRoute(const QString& route)
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    m_Route = route.isEmpty() ? QStringLiteral("other") : route;
+}
+
+void HostSettings::Live::setTogether(const std::shared_ptr<PlayTogether>& together)
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    m_Together = together;
+}
+
+QString HostSettings::Live::route() const
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    return m_Route;
+}
+
+std::shared_ptr<PlayTogether> HostSettings::Live::together() const
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    return m_Together.lock();
+}
+
+std::unique_ptr<HostSettings> HostSettings::forLive(QString host, int port, QString fingerprint, QString token,
+                                                     std::shared_ptr<Live> live)
+{
+    return std::make_unique<HostSettings>(
+            std::move(host), port, std::move(fingerprint), std::move(token), [live]() { return live->route(); },
+            [live]() { return live->together(); });
+}
+
 PinnedHttp* HostSettings::http()
 {
     if (m_Host.isEmpty() || m_Fingerprint.isEmpty() || m_Token.isEmpty()) {
