@@ -10,6 +10,7 @@
 
 int runPipeWireSinkTests(int argc, char** argv);
 int runPlayTogetherIntegrationTests(int argc, char** argv);
+int runHostSoundIntegrationTests(int argc, char** argv);
 
 int main(int argc, char** argv)
 {
@@ -22,6 +23,7 @@ int main(int argc, char** argv)
     int failed = 0;
     failed += runPipeWireSinkTests(argc, argv) != 0;
     failed += runPlayTogetherIntegrationTests(argc, argv) != 0;
+    failed += runHostSoundIntegrationTests(argc, argv) != 0;
     PrivatePipeWire::cleanUp();
     return failed;
 }

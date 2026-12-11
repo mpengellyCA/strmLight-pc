@@ -30,6 +30,8 @@ SOURCES += \
     fakelimelight.cpp \
     tst_pipewiresink.cpp \
     tst_playtogether_integration.cpp \
+    tst_hostsound_integration.cpp \
+    ../fakeaudiohost.cpp \
     ../testcert.cpp \
     ../fakestrmqt.cpp \
     $$APP/strmqt/platform/pipewiresink.cpp \
@@ -42,6 +44,7 @@ HEADERS += \
     fakelimelight.h \
     ../testcert.h \
     ../fakestrmqt.h \
+    ../fakeaudiohost.h \
     $$APP/strmqt/platform/pipewiresink.h \
     $$APP/strmqt/platform/pipewireroute.h \
     $$APP/streaming/audio/renderers/syncedaudio.h \
