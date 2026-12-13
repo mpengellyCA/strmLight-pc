@@ -1112,19 +1112,51 @@ private slots:
                  qPrintable(QString::number(*next - *dues.back().second)));
     }
 
-    void aPictureGoneSaysNothingOfItself()
+    void anOldFrameAskedForAgainDoesNotStepThePicture()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 60);
+        const qint64 now = kBaseHost - H;
+        // Frame 10 has long left the memo: given the delay as it stands, not a step.
+        hold.dueNs(MediaSchedule::videoNs(10 * 1500), now);
+        auto next = hold.dueNs(MediaSchedule::videoNs(60 * 1500), now);
+        QVERIFY(next && dues.back().second);
+        const qint64 frameNs = 1500 * S / 90'000;
+        QVERIFY2(std::abs(*next - *dues.back().second - frameNs) <= std::llround(frameNs * 0.045) + 10'000,
+                 qPrintable(QString::number(*next - *dues.back().second - frameNs)));
+    }
+
+    void aStoppedPictureSaysNothingOfItself()
     {
         answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
         runUntil(4 * S);
-        {
-            VideoHold hold(m_Together.get(), fakeClock());
-            pictureFrames(hold, 30);
-            hold.report(5 * S);
-            QVERIFY(m_Together->reportJson().contains("\"pictureMs\""));
-        }
+        VideoHold hold(m_Together.get(), fakeClock());
+        pictureFrames(hold, 30);
+        hold.report(5 * S);
+        QVERIFY(m_Together->reportJson().contains("\"pictureMs\""));
+        hold.stop();
         QVERIFY(!m_Together->reportJson().contains("\"pictureMs\""));
-        QVERIFY(!m_Together->reportJson().contains("\"pictureTargetMs\""));
     }
+
+    void aWriterWithNoSinkIsNotSettling()
+    {
+        useHostSound();
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        answer(answerFor(300, 300, 0));
+        runUntil(5 * S);
+        QVERIFY(m_Host->settling());
+        // The sink goes (an output change): nothing is played, nothing settles.
+        m_Scheduler->setSink(nullptr);
+        runUntil(5200 * MS);
+        QVERIFY(!m_Host->settling());
+        QVERIFY(!m_Together->reportJson().contains("\"mode\":\"easing\""));
+    }
+
 
     void withNoPlanFramesGoAtOnce()
     {

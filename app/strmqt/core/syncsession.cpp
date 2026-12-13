@@ -166,6 +166,9 @@ void SyncSession::stop()
     for (const std::function<void()>& stopping : onStop) {
         stopping();
     }
+    // The picture says nothing more of itself (it may outlive this a moment
+    // in a decoder's queue; PlayTogether is not touched from its destructor).
+    m_Video->stop();
     {
         // Not active any more, unless another session has started since
         // (or this one is being destroyed, when its weak pointer has expired).

@@ -40,11 +40,18 @@ std::optional<QStringList> listOf(const QJsonValue& value, bool (*keep)(const QS
     return out;
 }
 
+// One decimal, never "-0.0" (the protocol's Numbers rule).
+QByteArray oneDecimal(double v)
+{
+    QByteArray s = QByteArray::number(v, 'f', 1);
+    return s == "-0.0" ? QByteArray("0.0") : s;
+}
+
 // A non-negative measurement, one decimal; left out when it is not one.
 void number(QByteArray& b, const char* key, double v)
 {
     if (v >= 0 && std::isfinite(v)) {
-        b += QByteArray(",\"") + key + "\":" + QByteArray::number(v, 'f', 1);
+        b += QByteArray(",\"") + key + "\":" + oneDecimal(v);
     }
 }
 
@@ -52,7 +59,7 @@ void number(QByteArray& b, const char* key, double v)
 void signedNumber(QByteArray& b, const char* key, double v)
 {
     if (std::isfinite(v)) {
-        b += QByteArray(",\"") + key + "\":" + QByteArray::number(v, 'f', 1);
+        b += QByteArray(",\"") + key + "\":" + oneDecimal(v);
     }
 }
 

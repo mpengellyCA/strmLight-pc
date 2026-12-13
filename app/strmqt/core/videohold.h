@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <deque>
 #include <mutex>
 #include <optional>
@@ -50,8 +51,9 @@ public:
     // `together` gives the plan the sound plays by and takes the latency; it
     // must outlive this.
     VideoHold(PlayTogether* together, HostClockFn hostClock);
-    // Says nothing more of the picture (report v4 av).
-    ~VideoHold();
+    // The picture stops: it says nothing more of itself (report v4 av), as
+    // Android's VideoHold.stop(). SyncSession::stop() calls it.
+    void stop();
 
     // A frame's first packet arrived at receivedNs (0: unknown), stamped
     // rtp90k by the host: its RTP time in ns, unwrapped. Each frame number is
@@ -84,6 +86,10 @@ private:
     // out; the last frames' dues (rtpNs, due). Under m_Lock.
     PictureGlide m_Glide;
     qint64 m_LastTargetNs = 0;
+    // The capture time of the last frame the glide stepped for (an older one
+    // asked for again is given the delay as it stands), and stop() called.
+    qint64 m_LastSteppedNs = std::numeric_limits<qint64>::min();
+    bool m_Stopped = false;
     std::deque<std::pair<qint64, std::optional<qint64>>> m_Dues;
     static constexpr size_t kDuesKept = 16;
 

@@ -305,6 +305,10 @@ int AudioScheduler::pump()
         if (m_Host) {
             m_Host->clear();
         }
+        // Nothing is heard: the receiver is not told it settles, nor the host
+        // a mode of a sound that is not playing.
+        publishSettling(false);
+        m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
         return 5;
     }
     if (m_SinkChanged) {
@@ -322,7 +326,8 @@ int AudioScheduler::pump()
     // Dropped to solo at D (switched off, or an older host's {0,0,0}): down to
     // its floor at the glide rate, from where it is heard now, as a move of
     // its own, not a jump.
-    if (move.fromMs() == 0 && move.toMs() == 0 && m_PlayingAtD && !m_ReachedAsSoon && m_LastDelayNs > 0) {
+    if (move.fromMs() == 0 && move.toMs() == 0 && m_PlayingAtD && m_PlayedAtD && !m_ReachedAsSoon
+        && m_LastDelayNs > 0) {
         if (!m_SoloDown) {
             m_SoloDown = DelayMove(int(m_LastDelayNs / 1'000'000LL), 0, m_LastHostNs, tunables.glideRatePct);
             qInfo() << "StrmQt audio: on its own, down from" << m_SoloDown->fromMs() << "ms";
@@ -403,7 +408,10 @@ int AudioScheduler::pump()
         m_AsSoonSamples = 0;
         m_Ease.reset();
         m_Followed.reset();
-        seedLipSync(m_LastDelayNs);
+        if (m_PlayedAtD) {
+            // (Only this stay's figure: none played at D, none to keep.)
+            seedLipSync(m_LastDelayNs);
+        }
     }
     else if (!m_PlayingAtD && atD) {
         m_EnteringD = true;
@@ -485,8 +493,7 @@ int AudioScheduler::pump()
         // line too: m_Plan->asSoonNs is still the as-soon one on this packet,
         // and heard under that floor is then simply on the line.
         const qint64 floorAtD = std::max(m_Plan->asSoonNs, scheduledAsSoonNs(now));
-        const qint64 heldNow = m_Stretching ? qint64(m_Stretch.heldFrames()) * 1'000'000'000LL / m_Rate
-                                            : qint64(m_Stretch.startHoldFrames()) * 1'000'000'000LL / m_Rate;
+        const qint64 heldNow = qint64(m_Stretch.startHoldFrames()) * 1'000'000'000LL / m_Rate;
         const qint64 heard = GlidePlan::easeStartNs(m_AsSoonSamples >= kAsSoonSamples
                                                             ? jround(m_AsSoonMeasuredNs)
                                                             : clock->at(*playAt) + m_OffsetNs - hostNs,

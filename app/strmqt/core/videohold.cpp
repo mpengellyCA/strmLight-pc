@@ -12,8 +12,12 @@ VideoHold::VideoHold(PlayTogether* together, HostClockFn hostClock)
 {
 }
 
-VideoHold::~VideoHold()
+void VideoHold::stop()
 {
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        m_Stopped = true;
+    }
     m_Together->setPictureAv(std::nan(""), std::nan(""));
 }
 
@@ -73,11 +77,20 @@ std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
         }
     }
     const qint64 captured = *base + rtpNs;
-    const qint64 target = GlidePlan::pictureTargetNs(m_Together->plan().get(), captured, m_Together->target(),
-                                                     m_Together->ownSoundNs(), m_Together->lipSyncNs());
-    m_LastTargetNs = target;
-    const qint64 delay
-            = m_Glide.delayNs(target, captured, PictureGlide::rateFor(m_Together->tunables().glideRatePct));
+    qint64 delay;
+    if (captured < m_LastSteppedNs) {
+        // An older frame asked for again (gone from the memo): the delay as
+        // it stands. Stepped, it would count the gap back to the newest frame
+        // again on the next one.
+        delay = m_Glide.appliedNs();
+    }
+    else {
+        const qint64 target = GlidePlan::pictureTargetNs(m_Together->plan().get(), captured, m_Together->target(),
+                                                         m_Together->ownSoundNs(), m_Together->lipSyncNs());
+        m_LastTargetNs = target;
+        m_LastSteppedNs = captured;
+        delay = m_Glide.delayNs(target, captured, PictureGlide::rateFor(m_Together->tunables().glideRatePct));
+    }
     std::optional<qint64> due = delay > 0 ? std::optional<qint64>(clock->localAt(captured + delay)) : std::nullopt;
     m_Dues.emplace_back(rtpNs, due);
     if (m_Dues.size() > kDuesKept) {
@@ -101,7 +114,7 @@ void VideoHold::report(qint64 nowNs)
     qint64 target;
     {
         std::lock_guard<std::mutex> lock(m_Lock);
-        if (nowNs - m_ReportedAt < 1'000'000'000LL) {
+        if (m_Stopped || nowNs - m_ReportedAt < 1'000'000'000LL) {
             return;
         }
         m_ReportedAt = nowNs;

@@ -128,6 +128,15 @@ private slots:
         QVERIFY(QJsonDocument::fromJson(body.toUtf8()).isObject());
     }
 
+    void aSignedFigureUnderAHundredthOfAMsIsNeverMinusZero()
+    {
+        PlayTogether::Report r = report();
+        r.errorMs = -0.01;
+        m_Together->setReport(r);
+        const QByteArray json = m_Together->reportJson();
+        QVERIFY2(json.contains("\"errorMs\":0.0") && !json.contains("-0.0"), json.constData());
+    }
+
     void latencyMsIsLeftOutUntilMeasured()
     {
         m_Server->setSyncAnswer("{\"delayMs\":0}");
@@ -284,6 +293,30 @@ private slots:
         QVERIFY(!m_Together->tick());
         QCOMPARE(m_Together->move().toMs(), 0);
         QVERIFY(m_Together->synced());
+    }
+
+    void aTargetGoesWithAnUnknownHostOrAfterThirtySecondsWithoutAnswer()
+    {
+        const QByteArray withTarget = "{\"delayMs\":0,\"target\":{\"pictureMs\":120,\"lipSync\":true}}";
+        m_Server->setSyncAnswer(withTarget);
+        QVERIFY(m_Together->tick());
+        QVERIFY(m_Together->target());
+        // A host that no longer knows the endpoint (404): nothing of it is kept.
+        m_Server->noSync = true;
+        m_Together->tick();
+        QVERIFY(!m_Together->target());
+        m_Server->noSync = false;
+        m_Server->setSyncAnswer(withTarget);
+        QVERIFY(m_Together->tick());
+        QVERIFY(m_Together->target());
+        // Answers that cannot be read: kept for a while, then let go.
+        m_Server->setSyncAnswer("not json");
+        advanceMs(29'000);
+        m_Together->tick();
+        QVERIFY(m_Together->target());
+        advanceMs(2'000);
+        m_Together->tick();
+        QVERIFY(!m_Together->target());
     }
 
     void aTvSwitchedOffHoldsZero()
