@@ -4,6 +4,7 @@
 #include "settings/mappingmanager.h"
 #include "path.h"
 #include "utils.h"
+#include "remotenav.h" // StrmQt fork
 
 #include <QtGlobal>
 #include <QDir>
@@ -283,6 +284,11 @@ void SdlInputHandler::notifyFocusLost()
     // Raise all keys that are currently pressed. If we don't do this, certain keys
     // used in shortcuts that cause focus loss (such as Alt+Tab) may get stuck down.
     raiseAllKeys();
+
+    // StrmQt fork: nor may a held direction go on repeating.
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        nav->releaseAll();
+    }
 }
 
 void SdlInputHandler::notifyFocusGained()
@@ -354,14 +360,17 @@ void SdlInputHandler::setCaptureActive(bool active)
 {
     if (active) {
         // If we're in relative mode, try to activate SDL's relative mouse mode
-        if (m_AbsoluteMouseMode || SDL_SetRelativeMouseMode(SDL_TRUE) < 0) {
+        // StrmQt fork: the remote's stick needs relative motion, which an
+        // absolute cursor stops giving at the window's edge.
+        const bool absolute = m_AbsoluteMouseMode && !remoteNavHasInput();
+        if (absolute || SDL_SetRelativeMouseMode(SDL_TRUE) < 0) {
             // Relative mouse mode didn't work or was disabled, so we'll just hide the cursor
             SDL_ShowCursor(m_MouseCursorCapturedVisibilityState);
             m_FakeMouseCaptureActive = true;
         }
 
         // Synchronize the client and host cursor when activating absolute capture
-        if (m_AbsoluteMouseMode) {
+        if (absolute) {
             int mouseX, mouseY;
             int windowX, windowY;
 
@@ -406,6 +415,12 @@ void SdlInputHandler::setCaptureActive(bool active)
 
 void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)
 {
+    // StrmQt fork: a touch would land on the host's desktop, not on StrmQt,
+    // while StrmQt's remote has the input.
+    if (remoteNavHasInput()) {
+        return;
+    }
+
 #if SDL_VERSION_ATLEAST(2, 0, 10)
     if (SDL_GetTouchDeviceType(event->touchId) != SDL_TOUCH_DEVICE_DIRECT) {
         // Ignore anything that isn't a touchscreen. We may get callbacks
@@ -427,4 +442,33 @@ void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)
     else {
         handleRelativeFingerEvent(event);
     }
+}
+
+void SdlInputHandler::tickRemoteNav()
+{
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        nav->tick(remoteNavNow());
+    }
+}
+
+int SdlInputHandler::remoteNavWaitMs(int maxMs)
+{
+    auto nav = StrmQt::RemoteNav::active();
+    const int due = nav ? nav->msUntilDue(remoteNavNow()) : -1;
+    return due < 0 ? maxMs : std::min(due, maxMs);
+}
+
+qint64 SdlInputHandler::remoteNavNow()
+{
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+    return qint64(SDL_GetTicks64());
+#else
+    return qint64(SDL_GetTicks());
+#endif
+}
+
+bool SdlInputHandler::remoteNavHasInput()
+{
+    auto nav = StrmQt::RemoteNav::active();
+    return nav && nav->mode() == StrmQt::RemoteNav::Mode::Nav;
 }

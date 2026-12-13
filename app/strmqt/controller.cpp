@@ -6,6 +6,7 @@
 #include "core/firstrun.h"
 #include "core/hostmove.h"
 #include "core/playtogether.h"
+#include "core/remotenav.h"
 #include "core/serialexecutor.h"
 #include "core/streampreset.h"
 #include "core/syncsession.h"
@@ -210,6 +211,7 @@ StrmLightController::~StrmLightController()
         m_HostSettingsThread->shutdown();
     }
     stopSetup();
+    StrmQt::RemoteNav::setActive(nullptr);
     m_Remote.reset();
     if (s_Instance == this) {
         s_Instance = nullptr;
@@ -985,14 +987,23 @@ void StrmLightController::streamStarted()
     m_StreamWasUp = true;
     m_StreamUp.start();
     if (!m_Prefs.token().isEmpty() || m_Prefs.remotePaired()) {
-        m_Remote = std::make_unique<StrmQtClient>(m_Prefs.remoteHost(), m_Prefs.remotePort(), m_Prefs.certFingerprint(),
+        m_Remote = std::make_shared<StrmQtClient>(m_Prefs.remoteHost(), m_Prefs.remotePort(), m_Prefs.certFingerprint(),
                                                   m_Prefs.token());
         m_Remote->start();
+        // The keyboard and mouse go to StrmQt's remote: its headless screen
+        // reads neither from Sunshine (remotenav.h).
+        std::weak_ptr<StrmQtClient> remote = m_Remote;
+        StrmQt::RemoteNav::setActive(std::make_shared<StrmQt::RemoteNav>([remote](const QString& action, bool repeat) {
+            if (auto client = remote.lock()) {
+                client->send(action, repeat);
+            }
+        }));
     }
 }
 
 void StrmLightController::streamEnded(int reason, const QString& error)
 {
+    StrmQt::RemoteNav::setActive(nullptr);
     m_Remote.reset();
     if (m_Sync && m_Sync->together()) {
         // Settings edits this route's offset until the next stream.

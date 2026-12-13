@@ -1983,7 +1983,10 @@ void Session::exec()
         // NB: This behavior was introduced in SDL 2.0.16, but had a few critical
         // issues that could cause indefinite timeouts, delayed joystick detection,
         // and other problems.
-        if (!SDL_WaitEventTimeout(&event, 1000)) {
+        // StrmQt fork: a held key's repeats to StrmQt's remote are due on
+        // time, not on the next event.
+        m_InputHandler->tickRemoteNav();
+        if (!SDL_WaitEventTimeout(&event, m_InputHandler->remoteNavWaitMs(1000))) {
             presence.runCallbacks();
             continue;
         }
@@ -1992,6 +1995,7 @@ void Session::exec()
         // SDL_WaitEvent() has an internal SDL_Delay(10) inside which
         // blocks this thread too long for high polling rate mice and high
         // refresh rate displays.
+        m_InputHandler->tickRemoteNav(); // StrmQt fork
         if (!SDL_PollEvent(&event)) {
 #ifndef STEAM_LINK
             SDL_Delay(1);

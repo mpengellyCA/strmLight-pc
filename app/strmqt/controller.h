@@ -222,7 +222,8 @@ private:
     int m_RepollAttempt = -1;
     QElapsedTimer m_StreamUp;
     bool m_StreamWasUp = false;
-    std::unique_ptr<StrmQt::StrmQtClient> m_Remote;
+    // Shared with the stream's RemoteNav, which holds it weakly.
+    std::shared_ptr<StrmQt::StrmQtClient> m_Remote;
     // Play together for the stream, when the host gave a time port: made
     // and started before the stream, stopped when it ends.
     std::shared_ptr<StrmQt::SyncSession> m_Sync;

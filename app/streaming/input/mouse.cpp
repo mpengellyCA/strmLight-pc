@@ -1,6 +1,9 @@
 #include "input.h"
 
 #include <Limelight.h>
+#include "remotenav.h" // StrmQt fork
+
+#include <algorithm>
 #include "SDL_compat.h"
 #include "streaming/streamutils.h"
 
@@ -51,6 +54,25 @@ void SdlInputHandler::handleMouseButtonEvent(SDL_MouseButtonEvent* event)
     else if (m_AbsoluteMouseMode && !isMouseInVideoRegion(event->x, event->y) && event->state == SDL_PRESSED) {
         // Ignore button presses outside the video region, but allow button releases
         return;
+    }
+
+    // StrmQt fork: on a StrmQt host the buttons are the pad's A and B.
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        StrmQt::RemoteNav::MouseButton navButton;
+        int sdlButton = event->button;
+        if (m_SwapMouseButtons && (sdlButton == SDL_BUTTON_LEFT || sdlButton == SDL_BUTTON_RIGHT)) {
+            sdlButton = sdlButton == SDL_BUTTON_LEFT ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+        }
+        switch (sdlButton) {
+        case SDL_BUTTON_LEFT: navButton = StrmQt::RemoteNav::MouseButton::Left; break;
+        case SDL_BUTTON_RIGHT: navButton = StrmQt::RemoteNav::MouseButton::Right; break;
+        case SDL_BUTTON_MIDDLE: navButton = StrmQt::RemoteNav::MouseButton::Middle; break;
+        case SDL_BUTTON_X1: navButton = StrmQt::RemoteNav::MouseButton::Back; break;
+        default: navButton = StrmQt::RemoteNav::MouseButton::Forward; break;
+        }
+        if (nav->mouseButton(navButton, event->state == SDL_PRESSED, remoteNavNow())) {
+            return;
+        }
     }
 
     switch (event->button)
@@ -118,6 +140,13 @@ void SdlInputHandler::handleMouseMotionEvent(SDL_MouseMotionEvent* event)
 
     // We should not reference the original event anymore
     event = nullptr;
+
+    // StrmQt fork: on a StrmQt host the mouse is the pad's left stick.
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        if (nav->mouseMotion(xrel, yrel, remoteNavNow())) {
+            return;
+        }
+    }
 
     if (m_AbsoluteMouseMode) {
         int windowWidth, windowHeight;
@@ -187,6 +216,30 @@ void SdlInputHandler::handleMouseWheelEvent(SDL_MouseWheelEvent* event)
     else if (event->which == SDL_TOUCH_MOUSEID) {
         // Ignore synthetic mouse events
         return;
+    }
+
+    // StrmQt fork: on a StrmQt host the wheel steps up and down.
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        int x = event->x;
+        int y = event->y;
+#if SDL_VERSION_ATLEAST(2, 0, 4)
+        if (event->direction == SDL_MOUSEWHEEL_FLIPPED) {
+            x = -x;
+            y = -y;
+        }
+#endif
+        if (m_ReverseScrollDirection) {
+            x = -x;
+            y = -y;
+        }
+#ifdef Q_OS_DARWIN
+        // A trackpad's momentum: one notch an event, as upstream clamps it.
+        x = std::clamp(x, -1, 1);
+        y = std::clamp(y, -1, 1);
+#endif
+        if (nav->mouseWheel(x, y, remoteNavNow())) {
+            return;
+        }
     }
 
     if (m_AbsoluteMouseMode) {

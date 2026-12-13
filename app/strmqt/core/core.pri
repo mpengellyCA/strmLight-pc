@@ -19,6 +19,7 @@ SOURCES += \
     $$PWD/pinnedhttp.cpp \
     $$PWD/playtogether.cpp \
     $$PWD/prefs.cpp \
+    $$PWD/remotenav.cpp \
     $$PWD/serialexecutor.cpp \
     $$PWD/streampreset.cpp \
     $$PWD/hostsettings.cpp \
@@ -38,6 +39,7 @@ HEADERS += \
     $$PWD/backoff.h \
     $$PWD/certpin.h \
     $$PWD/discovery.h \
+    $$PWD/remotenav.h \
     $$PWD/firstrun.h \
     $$PWD/hostclock.h \
     $$PWD/idrwait.h \

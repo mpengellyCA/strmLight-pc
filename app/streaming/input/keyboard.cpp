@@ -1,6 +1,7 @@
 #include "streaming/session.h"
 
 #include <Limelight.h>
+#include "remotenav.h" // StrmQt fork
 #include "SDL_compat.h"
 
 #define VK_0 0x30
@@ -70,6 +71,31 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
     case KeyComboToggleMouseMode:
         SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                     "Detected mouse mode toggle combo");
+
+        // StrmQt fork: on a StrmQt host the combo switches the keyboard and
+        // mouse between StrmQt's remote and Sunshine (for a host that reads
+        // them). Keys Sunshine holds are let go first: their releases would
+        // be taken by the remote.
+        if (auto nav = StrmQt::RemoteNav::active()) {
+            // Recaptured below in the new mode: relative for the remote's
+            // stick, the user's own mode for Sunshine.
+            setCaptureActive(false);
+            nav->toggleMode();
+            raiseAllKeys();
+            if (nav->mode() == StrmQt::RemoteNav::Mode::Nav) {
+                // Nor may a button Sunshine holds stay down: its release
+                // goes to Sunshine only if it is released (RemoteNav), and
+                // a drag across the toggle would otherwise leave it held.
+                for (int button : {BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_X1, BUTTON_X2}) {
+                    LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+                }
+            }
+            setCaptureActive(true);
+            SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
+                        "StrmQt remote: keyboard and mouse now go to %s",
+                        nav->mode() == StrmQt::RemoteNav::Mode::Nav ? "StrmQt's remote" : "Sunshine");
+            break;
+        }
 
         // Uncapture input
         setCaptureActive(false);
@@ -223,6 +249,18 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
                 performSpecialKeyCombo(m_SpecialKeyCombos[i].keyCombo);
                 return;
             }
+        }
+    }
+
+    // StrmQt fork: on a StrmQt host the keyboard is StrmQt's remote.
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        const QString name = QString::fromUtf8(SDL_GetKeyName(event->keysym.sym));
+        const bool withModifiers = (event->keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) != 0;
+        const bool taken = event->state == SDL_PRESSED
+                                   ? nav->keyDown(event->keysym.scancode, name, withModifiers, remoteNavNow())
+                                   : nav->keyUp(event->keysym.scancode, remoteNavNow());
+        if (taken) {
+            return;
         }
     }
 
