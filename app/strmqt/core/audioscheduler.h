@@ -18,6 +18,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <limits>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -161,6 +162,18 @@ private:
     void onNewSink(qint64 now);
     void noteMove(const DelayMove& move);
     void publishPlan(const std::optional<DelayMove>& prev, const DelayMove& move, bool scheduled);
+    // What the receiver is told of the writer settling onto D.
+    void publishSettling(bool settling);
+    // As soon as it can, the picture waits for its sound: the measured
+    // delay, once known, moving only by more than a deadband.
+    void publishLipSync();
+    // The picture keeps ns while the sound's own delay is measured afresh.
+    void seedLipSync(qint64 ns);
+    void clearLipSync();
+    // What this player says of its sound (report v4 av); once a second.
+    void publishAv(qint64 now);
+    // Its av mode at D: down to its floor, easing, or at D.
+    QString atDMode() const;
     qint64 asSoonNs(qint64 now);
     qint64 scheduledAsSoonNs(qint64 now);
     void measureAsSoon(const Packet& packet, int frame, std::optional<qint64> playAt,
@@ -253,6 +266,31 @@ private:
     bool m_ReachedAsSoon = false;
     std::shared_ptr<const GlidePlan> m_Plan;
     bool m_PlayingAtD = false;
+    // The delay and capture time of the last packet played at D.
+    qint64 m_LastDelayNs = 0;
+    qint64 m_LastHostNs = 0;
+    // The glide down to its floor of a player the host dropped to solo
+    // while it played at D.
+    std::optional<DelayMove> m_SoloDown;
+    // This player's ease onto the line (GlidePlan::ease), and whether it has
+    // just come to play at D.
+    std::optional<DelayMove> m_Ease;
+    bool m_EnteringD = false;
+    // The plan the last packet at D was played by; null off D. A change of
+    // the line under it is eased from where that plan is heard.
+    std::shared_ptr<const GlidePlan> m_Followed;
+    // A packet has been played at D since it came to D (so m_LastDelayNs is
+    // this stay's); waiting at D for a rebuilt sink's time.
+    bool m_PlayedAtD = false;
+    bool m_WaitingAtD = false;
+    // Its mode when it last left D without coming down to its floor (empty:
+    // none), and when.
+    QString m_LastAtDMode;
+    qint64 m_LeftDAtNs = 0;
+    // The picture's lip-sync hold while it plays as soon as it can; kNoHold
+    // for none.
+    static constexpr qint64 kNoHold = std::numeric_limits<qint64>::min();
+    qint64 m_LipSyncNs = kNoHold;
     std::atomic<bool> m_PlayingAtDShown{false};
     bool m_Stretching = false;
     // In step: scheduled for a while with no jump.

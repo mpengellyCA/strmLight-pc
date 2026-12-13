@@ -81,7 +81,8 @@ job_integration() {
     rm -rf "$BUILD/integration"
     build "$BUILD/integration" "$ROOT/tests/integration/integration.pro" || return 1
     # A hang must not hold CI: the whole run takes about 15 s.
-    timeout 300 ./strmlight-integration-tests
+    # (Each host-sound test waits some 30 s for the ease onto D and the trim after it.)
+    timeout 600 ./strmlight-integration-tests
 }
 
 job_app() {

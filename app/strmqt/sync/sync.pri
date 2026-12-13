@@ -13,6 +13,7 @@ SOURCES += \
     $$PWD/flacframes.cpp \
     $$PWD/glideplan.cpp \
     $$PWD/joingate.cpp \
+    $$PWD/pictureglide.cpp \
     $$PWD/latencystats.cpp \
     $$PWD/mediaschedule.cpp \
     $$PWD/planfloor.cpp \
@@ -35,6 +36,7 @@ HEADERS += \
     $$PWD/latencystats.h \
     $$PWD/mediaschedule.h \
     $$PWD/monotonic.h \
+    $$PWD/pictureglide.h \
     $$PWD/planfloor.h \
     $$PWD/rebuildatd.h \
     $$PWD/routeoffset.h \

@@ -214,6 +214,14 @@ class AudioSchedulerTest : public QObject
     qint64 m_StallTo = -1;
 
     static constexpr double kHostScale = 8388608.0;
+    // A stream that starts with its group at D eases onto it from where its
+    // first packet is heard, as Android's does (no join gate): some 7 s at
+    // 3 %. A test of how it plays at D looks from this on.
+    const qint64 kEased = 10 * S;
+    // Eased onto D rather than jumped to it, a writer comes to rest inside
+    // the 1 ms nudge deadband (MediaSchedule), not at 0; the host's sound,
+    // trimmed, likewise: within that and a little.
+    const qint64 kRestNs = 1200'000;
 
     qint64 hostCapture(qint64 block) const
     {
@@ -424,9 +432,9 @@ private slots:
     void aMoveToDPlaysEachFrameAtCapturePlusD()
     {
         answer(answerFor(300, 300, 0));
-        runUntil(10 * S);
+        runUntil(kEased + 10 * S);
         QVERIFY(m_Scheduler->playingAtD());
-        auto [worst, count] = worstOff(*m_Sink, 6 * S, 300);
+        auto [worst, count] = worstOff(*m_Sink, kEased + 6 * S, 300);
         QVERIFY(count > 100'000);
         QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
@@ -492,24 +500,24 @@ private slots:
     void aNudgeOfSeveralFramesIsSpreadThroughThePacket()
     {
         answer(answerFor(300, 300, 0));
-        runUntil(8 * S);
+        runUntil(kEased + 8 * S);
         m_Sink->setLatency(39 * MS); // late: frames left out
-        runUntil(11 * S);
-        QCOMPARE(longestSplice(*m_Sink, 8 * S), 1);
+        runUntil(kEased + 11 * S);
+        QCOMPARE(longestSplice(*m_Sink, kEased + 8 * S), 1);
         m_Sink->setLatency(21 * MS); // early: frames played again
-        runUntil(14 * S);
-        QCOMPARE(longestSplice(*m_Sink, 11 * S), 1);
+        runUntil(kEased + 14 * S);
+        QCOMPARE(longestSplice(*m_Sink, kEased + 11 * S), 1);
     }
 
     void anOddTimestampIsJitterNotAStep()
     {
         answer(answerFor(300, 300, 0));
-        runUntil(8 * S);
+        runUntil(kEased + 8 * S);
         // Every fifth reading 6 ms late, alone: not followed as a step.
         auto readings = std::make_shared<int>(0);
         m_Sink->setStampNoise([readings]() { return ++*readings % 5 == 0 ? 6 * MS : 0; });
-        runUntil(12 * S);
-        auto [worst, count] = worstOff(*m_Sink, 8 * S, 300);
+        runUntil(kEased + 12 * S);
+        auto [worst, count] = worstOff(*m_Sink, kEased + 8 * S, 300);
         QVERIFY(count > 50'000);
         QVERIFY2(worst < 1500'000, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
@@ -546,18 +554,18 @@ private slots:
     void smallErrorsNudgeOneFrame()
     {
         answer(answerFor(300, 300, 0));
-        runUntil(8 * S);
+        runUntil(kEased + 8 * S);
         int jumps = m_Scheduler->jumps();
         int nudges = m_Scheduler->nudges();
         m_Sink->setLatency(25 * MS); // 5 ms later: under jumpMs
-        runUntil(17 * S);
+        runUntil(kEased + 17 * S);
         QCOMPARE(m_Scheduler->jumps(), jumps);
         // 5 ms is 240 frames, less the 1 ms deadband (MediaSchedule): about 190.
         QVERIFY2(m_Scheduler->nudges() - nudges >= 150,
                  qPrintable(QString("%1 nudges, error %2 ms").arg(m_Scheduler->nudges() - nudges).arg(m_Scheduler->smoothedErrorMs())));
         // Within the 1 ms deadband, and what frame 0's smoothing (a tenth of
         // each reading, 5 a second) has still to take in of the 5 ms.
-        auto [worst, count] = worstOff(*m_Sink, 15 * S, 300);
+        auto [worst, count] = worstOff(*m_Sink, kEased + 15 * S, 300);
         QVERIFY(count > 50'000);
         QVERIFY2(worst < 1200'000, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
@@ -579,14 +587,15 @@ private slots:
     void theReportCarriesP50P95AndErrorOnceASecond()
     {
         answer(answerFor(300, 300, 0));
-        runUntil(12 * S);
+        runUntil(kEased + 12 * S);
         QJsonObject report = QJsonDocument::fromJson(m_Together->reportJson()).object();
         double p50 = report.value("p50Ms").toDouble(-1);
         double p95 = report.value("p95Ms").toDouble(-1);
         QVERIFY2(p50 > 20 && p95 >= p50, qPrintable(QString::fromUtf8(m_Together->reportJson())));
         // The sink's 20 ms, what is written ahead, the late packets: well under D.
         QVERIFY(p95 < 200);
-        QVERIFY(std::abs(report.value("errorMs").toDouble(99)) < 1);
+        // Eased onto D, it comes to rest inside the 1 ms deadband, not at 0.
+        QVERIFY(std::abs(report.value("errorMs").toDouble(99)) < kRestNs / 1e6);
         QCOMPARE(report.value("route").toString(), QString("hdmi"));
     }
 
@@ -596,11 +605,11 @@ private slots:
         // A second of lost packets, concealed (no arrival time), from 6 s in.
         m_ConcealFrom = 5000;
         m_ConcealTo = 6000;
-        runUntil(5800 * MS);
+        runUntil(kEased + 5800 * MS);
         int jumps = m_Scheduler->jumps();
-        runUntil(10 * S);
+        runUntil(kEased + 10 * S);
         QCOMPARE(m_Scheduler->jumps(), jumps);
-        auto [worst, count] = worstOff(*m_Sink, 6 * S, 300);
+        auto [worst, count] = worstOff(*m_Sink, kEased + 6 * S, 300);
         QVERIFY(count > 100'000);
         QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
@@ -626,11 +635,12 @@ private slots:
         m_Scheduler->setSink(m_Sink.get());
     }
 
-    void aJoiningPlayerIsMutedUntilItPlaysAtD()
+    void aPlayerComingToDIsHeldOnlyUntilItDecides()
     {
         answer(answerFor(300, 300, 0));
         runUntil(10 * S);
-        // Held while undecided (its floor not measured yet), let go once at D.
+        // Held while undecided (its floor not measured yet), let go at its
+        // first packet at D: never a joiner, it eases onto D heard all the way.
         const std::vector<bool>& mutes = m_Sink->mutes();
         QVERIFY(std::find(mutes.begin(), mutes.end(), true) != mutes.end());
         QCOMPARE(mutes.back(), false);
@@ -661,8 +671,8 @@ private slots:
         runUntil(m_Now + 400 * MS);
         // Silence until the stream begins, but no more than the writer keeps ahead.
         QVERIFY2(m_Sink->written() <= RATE / 10, qPrintable(QString::number(m_Sink->written())));
-        runUntil(8 * S);
-        auto [worst, count] = worstOff(*m_Sink, 6 * S, 300);
+        runUntil(kEased + 8 * S);
+        auto [worst, count] = worstOff(*m_Sink, kEased + 6 * S, 300);
         QVERIFY(count > 1000);
         QVERIFY2(worst < 2 * MS, qPrintable(QString::number(worst)));
     }
@@ -805,6 +815,128 @@ private slots:
         QCOMPARE(session->together()->offsetMsFor("bt"), -10);
     }
 
+    // --- Every change of timing glides (Android 0.9.5-rc2..rc4) ---
+
+    void aPlayerComingToDEasesOntoTheLineNotJumps()
+    {
+        // Heard as soon as it can first (its floor measured), then the group's D appears.
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        QVERIFY(!m_Scheduler->playingAtD());
+        const int jumps = m_Scheduler->jumps();
+        answer(answerFor(300, 300, 0));
+        runUntil(5 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        // No jump onto the line: an ease from where it was heard, slowed by the stretch.
+        std::shared_ptr<const GlidePlan> plan = m_Together->plan();
+        QVERIFY(plan && plan->ease);
+        QVERIFY2(plan->ease->fromMs() < -150 && plan->ease->fromMs() > -300,
+                 qPrintable(QString::number(plan->ease->fromMs())));
+        QCOMPARE(plan->ease->toMs(), 0);
+        // At most one step, up to what playing at D needs (this PC's output
+        // buffer is short: as soon as it can is heard sooner than that).
+        QVERIFY2(m_Scheduler->jumps() <= jumps + 1, qPrintable(QString::number(m_Scheduler->jumps() - jumps)));
+        const int entered = m_Scheduler->jumps();
+        runUntil(6 * S);
+        QVERIFY2(m_Together->reportJson().contains("\"mode\":\"easing\""), m_Together->reportJson().constData());
+        // Eased in (some 7 s at 3 %): on the line, the ease gone, with no jump on the way.
+        runUntil(18 * S);
+        QCOMPARE(m_Scheduler->jumps(), entered);
+        QVERIFY(!m_Together->plan()->ease);
+        auto [worst, count] = worstOff(*m_Sink, 16 * S, 300);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < kRestNs, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+        QVERIFY2(m_Together->reportJson().contains("\"mode\":\"atD\""), m_Together->reportJson().constData());
+    }
+
+    void droppedToSoloItGlidesDownNotJumps()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(20 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        const int jumps = m_Scheduler->jumps();
+        // Switched off (an older host's way, {0,0,0}): down to its floor at the glide rate.
+        answer("{\"delayMs\":0,\"tvs\":2,\"synced\":false,\"playing\":true}");
+        runUntil(21 * S);
+        std::shared_ptr<const GlidePlan> plan = m_Together->plan();
+        QVERIFY(plan && plan->scheduled);
+        QVERIFY2(plan->move.fromMs() >= 299 && plan->move.fromMs() <= 300, qPrintable(QString::number(plan->move.fromMs())));
+        QCOMPARE(plan->move.toMs(), 0);
+        QVERIFY(!plan->prev);
+        QVERIFY2(m_Together->reportJson().contains("\"mode\":\"down\""), m_Together->reportJson().constData());
+        QCOMPARE(m_Scheduler->jumps(), jumps);
+        // At its floor some 9 s on: as soon as it can, still with no jump.
+        runUntil(34 * S);
+        QVERIFY(!m_Scheduler->playingAtD());
+        QCOMPARE(m_Scheduler->jumps(), jumps);
+        runUntil(37 * S);
+        QVERIFY2(m_Together->reportJson().contains("\"mode\":\"asSoon\""), m_Together->reportJson().constData());
+    }
+
+    void aloneAndPlayingThePictureWaitsForTheSound()
+    {
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        QVERIFY(!m_Scheduler->playingAtD());
+        // The sound's own delay, capture to heard: what the picture waits.
+        const qint64 lip = m_Together->lipSyncNs();
+        QVERIFY2(lip > 15 * MS && lip < 60 * MS, qPrintable(QString::number(lip / 1e6)));
+        QVERIFY2(m_Together->reportJson().contains("\"av\":{\"mode\":\"asSoon\",\"soundMs\":"),
+                 m_Together->reportJson().constData());
+        // In the menus (nothing plays) the picture shows at once; the figure is still the player's own.
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":false}");
+        QCOMPARE(m_Together->lipSyncNs(), 0LL);
+        QCOMPARE(m_Together->ownSoundNs(), lip);
+        // At D the plan holds the picture: the figure goes.
+        answer(answerFor(300, 300, 0));
+        runUntil(6 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        QCOMPARE(m_Together->ownSoundNs(), 0LL);
+        // A stopped writer leaves nothing behind for the picture or the report.
+        m_Scheduler->stop();
+        QVERIFY(!m_Together->reportJson().contains("\"av\""));
+    }
+
+    void theHostsSoundEasingOntoDIsSettling()
+    {
+        useHostSound();
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(!m_Host->settling());
+        answer(answerFor(300, 300, 0));
+        runUntil(5 * S);
+        // Easing onto D: the receiver waits for a block as long as it could still come.
+        QVERIFY(m_Scheduler->playingAtD());
+        QVERIFY(m_Host->settling());
+        runUntil(18 * S);
+        QVERIFY(!m_Together->plan()->ease);
+        QVERIFY(!m_Host->settling());
+    }
+
+    void atItsFloorUnderARisingLineTheHostsSoundIsSettling()
+    {
+        // A start (Android 0.9.5-rc5): the line rises from 0 at 3 % while it is
+        // under this player's floor, which plays at its floor, the delay it
+        // gives the receiver about the blocks' own arrival: settling, so a
+        // block is concealed only once it could have come.
+        useHostSound();
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        answer(answerFor(0, 300, H + 2 * S));
+        runUntil(4 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(m_Scheduler->playingAtD());
+        QVERIFY(m_Host->settling());
+        // The line well over its floor (300 ms some 10 s on), no ease: not settling.
+        runUntil(14 * S);
+        QVERIFY(!m_Together->plan()->ease);
+        QVERIFY(!m_Host->settling());
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+    }
+
     void aSyncSessionSubscribesToTheHostsSound()
     {
         FakeAudioHost host;
@@ -881,30 +1013,150 @@ private slots:
         };
     }
 
-    void aFrameIsDueAtCapturePlusD()
+    // 60 fps from a 90 kHz clock that began 2 s before the host's base, each
+    // frame 3 ms on its way, every 7th 4 ms more: arrived, then each asked
+    // for in turn, as the queue does. Returns {captured, due} per frame.
+    std::vector<std::pair<qint64, std::optional<qint64>>> pictureFrames(VideoHold& hold, int count)
     {
-        answer(answerFor(300, 300, 0));
-        runUntil(8 * S);
-        QVERIFY(m_Together->plan() && m_Together->plan()->scheduled);
-        VideoHold hold(m_Together.get(), fakeClock());
-        // 60 fps from a 90 kHz clock that began 2 s before the host's base:
-        // each frame 3 ms on its way, every 7th 4 ms more.
         const qint64 videoBase = kBaseHost - 2 * S;
         qint64 now = 0;
         std::vector<std::pair<qint64, qint64>> frames; // rtpNs, captured on the host
-        for (int n = 0; n < 240; n++) {
+        for (int n = 0; n < count; n++) {
             uint32_t rtp = uint32_t(qint64(n) * 1500);
             qint64 captured = videoBase + qint64(n) * 1500 * S / 90'000;
             now = captured - H + 3 * MS + (n % 7 == 3 ? 4 * MS : 0);
             frames.push_back({hold.arrived(rtp, n, now), captured});
         }
+        std::vector<std::pair<qint64, std::optional<qint64>>> dues;
         for (auto [rtpNs, captured] : frames) {
-            std::optional<qint64> due = hold.dueNs(rtpNs, now);
+            dues.push_back({captured, hold.dueNs(rtpNs, now)});
+        }
+        return dues;
+    }
+
+    // The most the picture's delay moves from one frame to the next (ns;
+    // a frame shown as soon as it can is at 0).
+    qint64 largestPictureStep(const std::vector<std::pair<qint64, std::optional<qint64>>>& dues)
+    {
+        qint64 largest = 0;
+        std::optional<qint64> before;
+        for (auto [captured, due] : dues) {
+            const qint64 delay = due ? *due - (captured + 3 * MS - H) : 0;
+            if (before) {
+                largest = std::max(largest, std::abs(delay - *before));
+            }
+            before = delay;
+        }
+        return largest;
+    }
+
+    void thePictureGlidesOntoCapturePlusD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Together->plan() && m_Together->plan()->scheduled);
+        VideoHold hold(m_Together.get(), fakeClock());
+        // 15 s of frames: from as soon as it can onto D at 4.5 % (the sound's
+        // 3 % with PictureGlide's margin), some 7 s, never a jump.
+        auto dues = pictureFrames(hold, 900);
+        QVERIFY(!dues.front().second);
+        const qint64 most = std::llround(1500.0 * S / 90'000 * 0.045) + 10'000;
+        QVERIFY2(largestPictureStep(dues) <= most, qPrintable(QString::number(largestPictureStep(dues))));
+        for (size_t n = 600; n < dues.size(); n++) {
+            auto [captured, due] = dues[n];
             QVERIFY(due);
             // Its capture (and the fastest delivery, as the sound's) plus D, on this clock.
             NEAR(*due, captured + 3 * MS + 300 * MS - H, 1000);
         }
     }
+
+    void aloneThePictureGlidesOntoItsSoundsDelayWhileSomethingPlays()
+    {
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        const qint64 lip = m_Together->lipSyncNs();
+        QVERIFY(lip > 0);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 300);
+        QVERIFY(!dues.front().second);
+        for (size_t n = 200; n < dues.size(); n++) {
+            auto [captured, due] = dues[n];
+            QVERIFY(due);
+            NEAR(*due, captured + 3 * MS + lip - H, 1000);
+        }
+        // Said in the report: where the picture is and where it is going.
+        hold.report(5 * S);
+        const QJsonObject av = QJsonDocument::fromJson(m_Together->reportJson()).object().value("av").toObject();
+        QCOMPARE(av.value("pictureTargetMs").toDouble(-1), double(std::llround(lip / 1e5)) / 10);
+        QCOMPARE(av.value("pictureMs").toDouble(-1), double(std::llround(lip / 1e5)) / 10);
+    }
+
+    void askedAgainForAFrameThePictureDoesNotMoveOn()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 120);
+        // The queue asks for its front frame many times, the renderer again
+        // once decoded: the same answer, and the glide stepped once.
+        const qint64 rtp = MediaSchedule::videoNs(119 * 1500);
+        const qint64 now = kBaseHost - 2 * S + 2 * S - H;
+        QCOMPARE(hold.dueNs(rtp, now), dues.back().second);
+        QCOMPARE(hold.dueNs(rtp, now), dues.back().second);
+        QCOMPARE(hold.dueNs(MediaSchedule::videoNs(118 * 1500), now), dues[118].second);
+        // The next frame moves on by one frame's step only.
+        auto next = hold.dueNs(MediaSchedule::videoNs(120 * 1500), now);
+        QVERIFY(next && dues.back().second);
+        const qint64 frameNs = 1500 * S / 90'000;
+        QVERIFY2(std::abs(*next - *dues.back().second - frameNs) <= std::llround(frameNs * 0.045) + 10'000,
+                 qPrintable(QString::number(*next - *dues.back().second)));
+    }
+
+    void anOldFrameAskedForAgainDoesNotStepThePicture()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 60);
+        const qint64 now = kBaseHost - H;
+        // Frame 10 has long left the memo: given the delay as it stands, not a step.
+        hold.dueNs(MediaSchedule::videoNs(10 * 1500), now);
+        auto next = hold.dueNs(MediaSchedule::videoNs(60 * 1500), now);
+        QVERIFY(next && dues.back().second);
+        const qint64 frameNs = 1500 * S / 90'000;
+        QVERIFY2(std::abs(*next - *dues.back().second - frameNs) <= std::llround(frameNs * 0.045) + 10'000,
+                 qPrintable(QString::number(*next - *dues.back().second - frameNs)));
+    }
+
+    void aStoppedPictureSaysNothingOfItself()
+    {
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        pictureFrames(hold, 30);
+        hold.report(5 * S);
+        QVERIFY(m_Together->reportJson().contains("\"pictureMs\""));
+        hold.stop();
+        QVERIFY(!m_Together->reportJson().contains("\"pictureMs\""));
+    }
+
+    void aWriterWithNoSinkIsNotSettling()
+    {
+        useHostSound();
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        answer(answerFor(300, 300, 0));
+        runUntil(5 * S);
+        QVERIFY(m_Host->settling());
+        // The sink goes (an output change): nothing is played, nothing settles.
+        m_Scheduler->setSink(nullptr);
+        runUntil(5200 * MS);
+        QVERIFY(!m_Host->settling());
+        QVERIFY(!m_Together->reportJson().contains("\"mode\":\"easing\""));
+    }
+
 
     void withNoPlanFramesGoAtOnce()
     {
@@ -931,8 +1183,11 @@ private slots:
             hold.arrived(uint32_t(n * 1500), n, now);
         }
         // 15 frames, a quarter second at 60 fps: before the sound is at D.
+        // The first frame timed starts the picture's glide (at 0, as soon as
+        // it can); the next is held a little.
         QCOMPARE(VideoHold::kMinFrames, 15);
-        QVERIFY(hold.dueNs(MediaSchedule::videoNs(0), now));
+        QVERIFY(!hold.dueNs(MediaSchedule::videoNs(0), now));
+        QVERIFY(hold.dueNs(MediaSchedule::videoNs(1500), now));
     }
 
     void withTheSoundAtDAFrameIsHeldUntilThePictureHasItsBase()
@@ -990,20 +1245,22 @@ private slots:
         answer(answerFor(300, 300, 0));
         *m_HostPlaying = true;
         m_HostFrom = 0;
-        runUntil(10 * S);
+        // The stretch's end leaves a few ms, trimmed out over some 15 s.
+        runUntil(kEased + 26 * S);
         QVERIFY(m_Scheduler->onHostSound());
         QVERIFY(m_Scheduler->playingAtD());
         // No Moonlight base needed: timed by capture, trimmed, never nudged.
-        auto [worst, count] = worstHostOff(*m_Sink, 6 * S, 300);
+        // (Within the deadband: the trim's PI still swings a few tenths of a ms.)
+        auto [worst, count] = worstHostOff(*m_Sink, kEased + 22 * S, 300);
         QVERIFY(count > 100'000);
-        QVERIFY2(worst < 100'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+        QVERIFY2(worst < kRestNs, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
         QCOMPARE(m_Scheduler->nudges(), 0);
         QCOMPARE(m_Scheduler->pastDue(), 0);
         // Told back: D less what follows the take (the sink's 20 ms and
         // packet beyond aheadMs), so the receiver conceals by when it is needed.
         NEAR(m_Host->delayNs(), 275 * MS, 2 * MS);
         // Moonlight's sound is not queued meanwhile.
-        auto [moonWorst, moonCount] = worstOff(*m_Sink, 2 * S, 300);
+        auto [moonWorst, moonCount] = worstOff(*m_Sink, kEased + 2 * S, 300);
         Q_UNUSED(moonWorst);
         QCOMPARE(moonCount, 0);
     }
@@ -1049,22 +1306,22 @@ private slots:
         useHostSound();
         answer(answerFor(300, 300, 0));
         m_HostFrom = 0;
-        runUntil(4 * S);
+        runUntil(kEased + 4 * S);
         QVERIFY(!m_Scheduler->onHostSound());
         *m_HostPlaying = true;
-        runUntil(7 * S);
+        runUntil(kEased + 7 * S);
         QVERIFY(m_Scheduler->onHostSound());
         *m_HostPlaying = false;
-        runUntil(10 * S);
+        runUntil(kEased + 10 * S);
         QVERIFY(!m_Scheduler->onHostSound());
         // Moonlight's frames are heard as their numbers (up to ~500 000 here),
         // the host's under 1: a switch with no crossfade is a step of the
         // whole level; faded over 20 ms (960 frames), it is a thousandth.
-        const float step = largestStep(*m_Sink, 3500 * MS, 10 * S);
+        const float step = largestStep(*m_Sink, kEased + 3500 * MS, kEased + 10 * S);
         QVERIFY2(step < 1000, qPrintable(QString("a step of %1").arg(step)));
         // Each source plays at D on its own side of the switch.
         // (Until the switch back, whose fade-in starts under 1 too.)
-        auto [hostWorst, hostCount] = worstHostOff(*m_Sink, 5500 * MS, 300, 7 * S);
+        auto [hostWorst, hostCount] = worstHostOff(*m_Sink, kEased + 5500 * MS, 300, kEased + 7 * S);
         QVERIFY(hostCount > 50'000);
         QVERIFY2(hostWorst < MS, qPrintable(QString("%1 ms off D").arg(hostWorst / 1e6)));
     }
@@ -1075,11 +1332,11 @@ private slots:
         answer(answerFor(300, 300, 0));
         m_HostFrom = 0;
         *m_HostPlaying = true;
-        runUntil(6 * S);
+        runUntil(kEased + 6 * S);
         *m_HostPlaying = false;
-        runUntil(10 * S);
+        runUntil(kEased + 10 * S);
         // Back on Moonlight's sound, at D at once, from the base kept meanwhile.
-        auto [worst, count] = worstOff(*m_Sink, 7 * S, 300);
+        auto [worst, count] = worstOff(*m_Sink, kEased + 7 * S, 300);
         QVERIFY(count > 100'000);
         QVERIFY2(worst < MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
@@ -1091,14 +1348,14 @@ private slots:
         *m_HostPlaying = true;
         m_HostFrom = 0;
         // Half a second of blocks comes at once, the first 200 ms of them past due.
-        m_StallFrom = 5 * S;
-        m_StallTo = 5500 * MS;
-        runUntil(10 * S);
+        m_StallFrom = kEased + 5 * S;
+        m_StallTo = kEased + 5500 * MS;
+        runUntil(kEased + 10 * S);
         QVERIFY(m_Scheduler->pastDue() > 0);
         // And no backlog: back at D straight after.
-        auto [worst, count] = worstHostOff(*m_Sink, 7 * S, 300);
+        auto [worst, count] = worstHostOff(*m_Sink, kEased + 7 * S, 300);
         QVERIFY(count > 100'000);
-        QVERIFY2(worst < 100'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+        QVERIFY2(worst < kRestNs, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
     }
 
     void aStepInTheHostsCaptureTimeIsTakenOutAtOnce()
@@ -1107,17 +1364,17 @@ private slots:
         answer(answerFor(300, 300, 0));
         *m_HostPlaying = true;
         m_HostFrom = 0;
-        runUntil(5 * S);
+        runUntil(kEased + 5 * S);
         const int jumps = m_Scheduler->jumps();
         // The host re-anchored its timeline 8 ms on: under jumpMs, but a
         // step, so waited out at once rather than trimmed for seconds.
         m_ShiftFrom = m_NextBlock + 10;
         m_ShiftNs = 8 * MS;
-        runUntil(7 * S);
+        runUntil(kEased + 7 * S);
         QVERIFY(m_Scheduler->jumps() > jumps);
-        auto [worst, count] = worstHostOff(*m_Sink, 5600 * MS, 300);
+        auto [worst, count] = worstHostOff(*m_Sink, kEased + 5600 * MS, 300);
         QVERIFY(count > 50'000);
-        QVERIFY2(worst < 100'000, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
+        QVERIFY2(worst < kRestNs, qPrintable(QString("%1 us off D").arg(worst / 1e3)));
     }
 
     void aJoinerWaitsWhileTheHostsSoundStarts()

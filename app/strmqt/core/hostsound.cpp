@@ -16,7 +16,7 @@ void HostSound::setAudio(audio::StrmQtAudio* audio)
         return;
     }
     setReceiver({[audio] { return audio->playing(); }, [audio] { return audio->starting(); },
-                 [audio] { return audio->status(); }});
+                 [audio] { return audio->status(); }, [audio] { return audio->sessions(); }});
 }
 
 void HostSound::setReceiver(Receiver receiver)
@@ -55,12 +55,18 @@ QString HostSound::status() const
     return status ? status() : QStringLiteral("Moonlight's sound (StrmQt's sound did not start)");
 }
 
+QString HostSound::countsLine(int lost, int discarded, int pastDue)
+{
+    return QStringLiteral("%1 lost, %2 discarded joining, %3 past due").arg(lost).arg(discarded).arg(pastDue);
+}
+
 void HostSound::setAccepting(bool on)
 {
     m_Accepting = on;
     if (!on) {
         clear();
         m_DelayNs = 0;
+        m_Settling = false;
     }
 }
 
@@ -68,6 +74,7 @@ void HostSound::block(qint64 captureHostNs, const int32_t* pcm, int frames, int 
                       qint64 arrivalHostNs)
 {
     Q_UNUSED(bits); // the sink is float whatever the depth
+    countSession();
     if (!m_Accepting.load() || frames <= 0 || channels <= 0) {
         return;
     }
@@ -100,7 +107,51 @@ void HostSound::lost(qint64 captureHostNs, int frames)
 {
     Q_UNUSED(captureHostNs);
     Q_UNUSED(frames);
+    countSession();
     m_LostBlocks++;
+}
+
+void HostSound::joinDiscarded(qint64 captureHostNs, int frames)
+{
+    Q_UNUSED(captureHostNs);
+    Q_UNUSED(frames);
+    countSession();
+    m_JoinDiscards++;
+}
+
+bool HostSound::settling()
+{
+    return m_Settling.load() && m_Accepting.load();
+}
+
+int HostSound::sessions() const
+{
+    std::function<int()> sessions;
+    {
+        std::lock_guard<std::mutex> lock(m_Lock);
+        sessions = m_Receiver.sessions;
+    }
+    return sessions ? sessions() : 0;
+}
+
+void HostSound::countSession()
+{
+    const int s = sessions();
+    if (s != m_CountedSession) {
+        m_CountedSession = s;
+        m_LostBlocks = 0;
+        m_JoinDiscards = 0;
+    }
+}
+
+bool HostSound::takeNewSession()
+{
+    const int s = sessions();
+    if (s == m_WriterSession) {
+        return false;
+    }
+    m_WriterSession = s;
+    return true;
 }
 
 std::unique_ptr<HostSound::Block> HostSound::poll()

@@ -166,6 +166,9 @@ void SyncSession::stop()
     for (const std::function<void()>& stopping : onStop) {
         stopping();
     }
+    // The picture says nothing more of itself (it may outlive this a moment
+    // in a decoder's queue; PlayTogether is not touched from its destructor).
+    m_Video->stop();
     {
         // Not active any more, unless another session has started since
         // (or this one is being destroyed, when its weak pointer has expired).
@@ -274,6 +277,12 @@ QString SyncSession::overlayLines() const
         std::lock_guard<std::mutex> lock(m_Lock);
         if (m_HostSound) {
             sound = QStringLiteral("Sound: ") + m_HostSound->status() + QLatin1Char('\n');
+            if (audio && audio->onHostSound()) {
+                sound += QStringLiteral("Blocks: ")
+                         + HostSound::countsLine(m_HostSound->lostBlocks(), m_HostSound->joinDiscards(),
+                                                 audio->pastDue())
+                         + QLatin1Char('\n');
+            }
         }
     }
     return together + QLatin1Char('\n') + clock + QLatin1Char('\n') + sound;

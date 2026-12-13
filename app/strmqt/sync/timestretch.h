@@ -49,6 +49,9 @@ public:
     // How many input frames have been consumed but not yet come out, as
     // output frames.
     int heldFrames() const;
+    // About what heldFrames() comes to once a stretcher that has not started
+    // stretches: half a frame (the overlap).
+    int startHoldFrames() const { return m_Half; }
     // Returns everything still held, from where the output left off to the
     // last frame fed, and starts afresh: what is fed next follows on from it
     // sample for sample. That may be a few ms more or less than heldFrames();

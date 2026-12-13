@@ -32,6 +32,13 @@ struct SyncTunables
     // How long before the audio writer needs a block a missing one is
     // concealed, in ms (0..50). The player's own: no host sends it yet.
     int concealGuardMs = 10;
+    // While the audio writer settles onto D (as soon as it can while it
+    // joins, or easing onto the line), the receiver conceals a block no
+    // sooner than this long after it would have come, as late as the blocks
+    // come, in ms (0..200): the delay it is told then is about the sound's
+    // own arrival, and a deadline by it falls before the block could be in.
+    // The player's own: no host sends it yet.
+    int joinConcealMarginMs = 30;
     // Which clock reports a passed-through track's drift: 0 auto, 1
     // timestamps, 2 acceptance.
     int ptClock = 0;

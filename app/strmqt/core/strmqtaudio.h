@@ -90,6 +90,19 @@ public:
         // concealment's (handed over to block() just before), or blocks
         // only counted, long past their time.
         virtual void lost(qint64 captureHostNs, int frames) = 0;
+        // Whether the writer is settling onto D: playing as soon as it can
+        // while it joins, or easing onto the line. The delay it gives then is
+        // about the sound's own arrival, so a block is concealed only once it
+        // could have come (SyncTunables::joinConcealMarginMs).
+        virtual bool settling() { return false; }
+        // As lost(), for a block concealed (or only counted) while the
+        // writer was settling: a join's, not the network's, kept out of the
+        // hello's "lost".
+        virtual void joinDiscarded(qint64 captureHostNs, int frames)
+        {
+            Q_UNUSED(captureHostNs);
+            Q_UNUSED(frames);
+        }
     };
 
     // The world it runs in; tests replace it.
@@ -189,6 +202,9 @@ public:
     int chirpsPending() const;
     int clockMismatches() const { return m_ClockMismatches.load(); }
     int received() const { return m_Received.load(); }
+    // Blocks of this session concealed or only counted while the writer was
+    // settling (Sink::joinDiscarded); for tests.
+    int joinDiscards() const { return m_JoinDiscards.load(); }
     // How long to wait for a datagram with untilNs to the next deadline:
     // rounded up, at least 1, at most capMs.
     static int turnTimeoutMs(qint64 untilNs, int capMs);
@@ -212,7 +228,7 @@ private:
     void hellos(qint64 now);
     void turn(qint64 now);
     qint64 dueOf(qint64 seq, qint64 delay) const;
-    qint64 untilDeadlineNs(qint64 delay, qint64 hostNow, qint64 leadNs) const;
+    qint64 untilDeadlineNs(qint64 delay, qint64 hostNow, qint64 leadNs, qint64 floorNs) const;
     bool onAnotherClock(const Session& s) const;
     void clockChanged(qint64 now);
     void install(std::unique_ptr<Session> s, qint64 now);
@@ -234,9 +250,20 @@ private:
     void play(int i);
     void undecodable(qint64 capture);
     void conceal(qint64 capture);
-    void deliver(qint64 delay, qint64 hostNow, qint64 leadNs);
-    bool expired(qint64 seq, qint64 delay, qint64 hostNow, qint64 marginNs) const;
-    void nack(qint64 now, qint64 delay, qint64 hostNow, qint64 marginNs);
+    void deliver(qint64 delay, qint64 hostNow, qint64 leadNs, qint64 floorNs);
+    bool expired(qint64 seq, qint64 delay, qint64 hostNow, qint64 marginNs, qint64 floorNs) const;
+    void nack(qint64 now, qint64 delay, qint64 hostNow, qint64 marginNs, qint64 floorNs);
+    // Whether the writer is settling onto D (Sink::settling).
+    bool settling() const;
+    // When seq, due at `due`, is concealed if it is not in: leadNs before its
+    // due; with a floor (the writer settling), never before its capture plus
+    // floorNs, while it could still be on its way.
+    qint64 deadline(qint64 seq, qint64 due, qint64 leadNs, qint64 floorNs) const;
+    // A block of the session is in, its last fragment at host time arrival.
+    void arrived(qint64 capture, qint64 arrival);
+    // Blocks from capture on never came: counted as lost, or as a join's while
+    // the writer was settling.
+    void lostBlocks(qint64 capture, int frames, int count, bool joining);
     void setStatus(const QString& status);
     QByteArray requestFor(const Can& can) const;
 
@@ -304,6 +331,11 @@ private:
     bool m_ChirpRunLogged = false;
     qint64 m_ChirpRunId = 0;
     qint64 m_Lost = 0;
+    std::atomic<int> m_JoinDiscards{0};
+    // How late after their capture the session's blocks are in (their last
+    // fragment), as a peak that falls back slowly: while the writer settles,
+    // no block is concealed before this and joinConcealMarginMs have passed.
+    qint64 m_ArrivalLateNs = 0;
     qint64 m_Have = -1;
     // The next seq to deliver (-1 before the first block); highest is the furthest seq known.
     qint64 m_NextSeq = -1;

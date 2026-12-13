@@ -30,6 +30,10 @@ namespace {
 
 constexpr qint64 kMs = 1'000'000;
 constexpr qint64 kNoDue = std::numeric_limits<qint64>::min();
+// No floor under the deadlines: the writer plays at D (deadline()).
+constexpr qint64 kNoFloor = std::numeric_limits<qint64>::min();
+// The arrival peak falls back by this share of its excess a block (m_ArrivalLateNs).
+constexpr qint64 kArrivalFall = 32;
 
 std::atomic<StrmQtAudio*> g_Current{nullptr};
 // Held through a call by withCurrent() and while stop() clears g_Current.
@@ -589,12 +593,15 @@ void StrmQtAudio::turn(qint64 now)
     // before it, and concealed concealGuardMs before it.
     const qint64 writerLead = qint64(t.aheadMs) * kMs;
     const qint64 leadNs = writerLead + qint64(t.concealGuardMs) * kMs;
-    deliver(delay, hostNow, leadNs);
+    // While the writer settles, the delay it gives is about the sound's own arrival, and a
+    // deadline by it alone falls before a block could be in: not before it could have come.
+    const qint64 floorNs = settling() ? m_ArrivalLateNs + qint64(t.joinConcealMarginMs) * kMs : kNoFloor;
+    deliver(delay, hostNow, leadNs, floorNs);
     if (!m_Session) {
         return; // stopped, or the Sink's block fell back
     }
-    nack(now, delay, hostNow, writerLead + qint64(t.nackMarginMs) * kMs);
-    m_TurnTimeoutMs = turnTimeoutMs(untilDeadlineNs(delay, hostNow, leadNs), m_Env.soTimeoutMs);
+    nack(now, delay, hostNow, writerLead + qint64(t.nackMarginMs) * kMs, floorNs);
+    m_TurnTimeoutMs = turnTimeoutMs(untilDeadlineNs(delay, hostNow, leadNs, floorNs), m_Env.soTimeoutMs);
 }
 
 qint64 StrmQtAudio::dueOf(qint64 seq, qint64 delay) const
@@ -602,13 +609,47 @@ qint64 StrmQtAudio::dueOf(qint64 seq, qint64 delay) const
     return delay > 0 ? expected(seq) + delay : kNoDue;
 }
 
-qint64 StrmQtAudio::untilDeadlineNs(qint64 delay, qint64 hostNow, qint64 leadNs) const
+qint64 StrmQtAudio::untilDeadlineNs(qint64 delay, qint64 hostNow, qint64 leadNs, qint64 floorNs) const
 {
     if (hostNow == kNoTime || m_NextSeq < 0 || diff(m_NextSeq, m_Have) > kWindow) {
         return std::numeric_limits<qint64>::max();
     }
     const qint64 due = dueOf(m_NextSeq, delay);
-    return due != kNoDue ? due - leadNs - hostNow : std::numeric_limits<qint64>::max();
+    return due != kNoDue ? deadline(m_NextSeq, due, leadNs, floorNs) - hostNow : std::numeric_limits<qint64>::max();
+}
+
+bool StrmQtAudio::settling() const
+{
+    // Every session is decoded here and played by the writer (the PC has no
+    // compressed or passthrough player of its own).
+    return m_Session && m_Sink->settling();
+}
+
+qint64 StrmQtAudio::deadline(qint64 seq, qint64 due, qint64 leadNs, qint64 floorNs) const
+{
+    const qint64 at = due - leadNs;
+    return floorNs == kNoFloor ? at : std::max(at, expected(seq) + floorNs);
+}
+
+void StrmQtAudio::arrived(qint64 capture, qint64 arrival)
+{
+    if (arrival == kNoTime) {
+        return;
+    }
+    const qint64 late = std::max<qint64>(0, arrival - capture);
+    m_ArrivalLateNs = late >= m_ArrivalLateNs ? late : m_ArrivalLateNs - (m_ArrivalLateNs - late) / kArrivalFall;
+}
+
+void StrmQtAudio::lostBlocks(qint64 capture, int frames, int count, bool joining)
+{
+    if (joining) {
+        m_JoinDiscards += count;
+        m_Sink->joinDiscarded(capture, frames);
+    }
+    else {
+        m_Lost += count;
+        m_Sink->lost(capture, frames);
+    }
 }
 
 bool StrmQtAudio::onAnotherClock(const Session& s) const
@@ -651,6 +692,8 @@ void StrmQtAudio::install(std::unique_ptr<Session> s, qint64 now)
     m_NackSeq = 0;
     m_LastControlSeq = -1;
     m_Lost = 0;
+    m_JoinDiscards = 0;
+    m_ArrivalLateNs = 0;
     m_Have = -1;
     m_NextSeq = -1;
     m_Received = 0;
@@ -877,6 +920,7 @@ bool StrmQtAudio::audio(const Header& h, const QByteArray& part, qint64 now)
         m_Ready[size_t(i)] = std::move(*joined);
         m_IsReady[size_t(i)] = true;
         m_SlotArrival[size_t(i)] = m_HostNowNs();
+        arrived(h.captureNs, m_SlotArrival[size_t(i)]);
     }
     return true;
 }
@@ -887,16 +931,16 @@ void StrmQtAudio::skipTo(qint64 seq)
     // rest only counted. With a due to go by, the window before seq is kept, where a resend or a
     // timely concealment can still fill it; as soon as it can, it goes straight to seq.
     const int keep = dueOf(m_NextSeq, m_DelayNs()) != kNoDue ? kWindow - 1 : 0;
+    const bool joining = settling();
     for (int n = 0; n < kWindow && diff(seq, m_NextSeq) > keep && m_Session; n++) {
         const int i = slot(m_NextSeq);
         if (m_SlotSeq[size_t(i)] == m_NextSeq && m_IsReady[size_t(i)]) {
             play(i);
         } else {
             const qint64 capture = expected(m_NextSeq);
-            m_Lost++;
             m_RampNext = true;
             m_RampOpus = true;
-            m_Sink->lost(capture, m_Session->answer.blockFrames);
+            lostBlocks(capture, m_Session->answer.blockFrames, 1, joining);
             advance(capture);
         }
     }
@@ -904,11 +948,11 @@ void StrmQtAudio::skipTo(qint64 seq)
     if (rest > 0 && m_Session) {
         // None of these came, and the window holds nothing of them: one count for them all.
         const qint64 capture = expected(m_NextSeq);
-        m_Lost += rest;
         m_RampNext = true;
         m_RampOpus = true;
-        m_Sink->lost(capture, int(std::min<qint64>(qint64(rest) * m_Session->answer.blockFrames,
-                                                   std::numeric_limits<int>::max())));
+        lostBlocks(capture,
+                   int(std::min<qint64>(qint64(rest) * m_Session->answer.blockFrames, std::numeric_limits<int>::max())),
+                   rest, joining);
         m_NextSeq = qint64(quint32(m_NextSeq + rest - 1));
         advance(capture + std::llround((rest - 1) * m_BlockNs));
     }
@@ -1001,12 +1045,12 @@ void StrmQtAudio::conceal(qint64 capture)
         m_Chirps->mix(capture, m_Pcm.data(), int(m_Pcm.size()), frames, a.rate, a.channels);
         m_Sink->block(capture, m_Pcm.data(), frames, a.rate, a.channels, m_Session->decoder->bits(), kNoTime);
     }
-    m_Lost++;
-    m_Sink->lost(capture, a.blockFrames);
+    // Settling, it waited until the block could have come (deliver): a join's, not the network's.
+    lostBlocks(capture, a.blockFrames, 1, settling());
     advance(capture);
 }
 
-void StrmQtAudio::deliver(qint64 delay, qint64 hostNow, qint64 leadNs)
+void StrmQtAudio::deliver(qint64 delay, qint64 hostNow, qint64 leadNs, qint64 floorNs)
 {
     // A block not in is concealed at its due (capture + delay) less leadNs, the writer's lead and
     // a guard, so the concealment is in before the writer needs it; with no due to go by, once a
@@ -1022,7 +1066,8 @@ void StrmQtAudio::deliver(qint64 delay, qint64 hostNow, qint64 leadNs)
         const int top = slot(m_Highest);
         // A stall is faded over too, for at most a window past the last block in.
         const bool late = due != kNoDue
-                ? hostNow != kNoTime && hostNow >= due - leadNs && diff(m_NextSeq, m_Have) <= kWindow
+                ? hostNow != kNoTime && hostNow >= deadline(m_NextSeq, due, leadNs, floorNs)
+                          && diff(m_NextSeq, m_Have) <= kWindow
                 : diff(m_Highest, m_NextSeq) > 0 && m_SlotSeq[size_t(top)] == m_Highest && m_CaptureKnown[size_t(top)]
                         && m_SlotCapture[size_t(top)] - capture >= kNoDelayConcealMs * kMs;
         if (!late) {
@@ -1032,13 +1077,13 @@ void StrmQtAudio::deliver(qint64 delay, qint64 hostNow, qint64 leadNs)
     }
 }
 
-bool StrmQtAudio::expired(qint64 seq, qint64 delay, qint64 hostNow, qint64 marginNs) const
+bool StrmQtAudio::expired(qint64 seq, qint64 delay, qint64 hostNow, qint64 marginNs, qint64 floorNs) const
 {
     const qint64 due = dueOf(seq, delay);
-    return due != kNoDue && hostNow != kNoTime && hostNow >= due - marginNs;
+    return due != kNoDue && hostNow != kNoTime && hostNow >= deadline(seq, due, marginNs, floorNs);
 }
 
-void StrmQtAudio::nack(qint64 now, qint64 delay, qint64 hostNow, qint64 marginNs)
+void StrmQtAudio::nack(qint64 now, qint64 delay, qint64 hostNow, qint64 marginNs, qint64 floorNs)
 {
     if (m_NextSeq < 0) {
         return;
@@ -1049,7 +1094,7 @@ void StrmQtAudio::nack(qint64 now, qint64 delay, qint64 hostNow, qint64 marginNs
         if (m_SlotSeq[size_t(i)] != s || m_IsReady[size_t(i)] || m_NackAfter[size_t(i)] == 0
             || now < m_NackAfter[size_t(i)]
             || (m_NackLast[size_t(i)] != 0 && now - m_NackLast[size_t(i)] < kNackAgainMs * kMs)
-            || expired(s, delay, hostNow, marginNs)) {
+            || expired(s, delay, hostNow, marginNs, floorNs)) {
             continue;
         }
         const quint16 mask = m_Reassembler->missing(quint32(s));

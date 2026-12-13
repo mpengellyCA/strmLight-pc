@@ -284,9 +284,14 @@ private slots:
         stream.start(audio.get());
 
         QTRY_VERIFY_WITH_TIMEOUT(scheduler()->playingAtD(), 6000);
+        // Onto D as a player comes to it (Android 0.9.5-rc4): the sound eases
+        // from where it was first heard, some 7 s; the picture glides at 1.5x
+        // that pace and is there before it. Looked at from then on.
+        QTRY_VERIFY_WITH_TIMEOUT(m_Together->plan() && !m_Together->plan()->ease, 15000);
+        QTest::qWait(500);
         qint64 atD = nowNs();
         QTest::qWait(3000);
-        qint64 settledAt = nowNs() - 2000 * MS;
+        qint64 settledAt = atD;
         QVERIFY2(std::abs(scheduler()->smoothedErrorMs()) < 5,
                  qPrintable(QString("sound %1 ms off D").arg(scheduler()->smoothedErrorMs())));
         // The writer sleeps between packets at D: not a spinning core.
@@ -333,6 +338,55 @@ private slots:
             }
         }
         QVERIFY2(worst < 30 * MS, qPrintable(QString("a picture %1 ms off D").arg(worst / 1e6)));
+    }
+
+    // Android 0.9.5-rc4's ways onto and off D, on a real sink: an ease onto
+    // it, a glide down when dropped to solo, an ease back onto the group when
+    // switched back on mid glide; never a jump (no frames skipped or
+    // waited out) after its first packet at D.
+    void aPcEasesOntoDGlidesDownSoloAndEasesBackMidGlide()
+    {
+        if (!PrivatePipeWire::isolated()) {
+            QSKIP("no private PipeWire");
+        }
+        m_PipeWire = std::make_unique<PrivatePipeWire>();
+        QString why;
+        QVERIFY2(m_PipeWire->start(&why), qPrintable(why));
+        auto audio = renderer();
+        QVERIFY(audio);
+        std::shared_ptr<AudioScheduler> writer = scheduler();
+        Stream stream(false);
+        stream.start(audio.get());
+
+        QTRY_VERIFY_WITH_TIMEOUT(writer->playingAtD(), 6000);
+        QTRY_VERIFY_WITH_TIMEOUT(m_Together->plan() && m_Together->plan()->ease, 2000);
+        const int jumps = writer->jumps();
+        QVERIFY2(m_Together->plan()->ease->fromMs() < 0, qPrintable(QString::number(m_Together->plan()->ease->fromMs())));
+        QTRY_VERIFY_WITH_TIMEOUT(!m_Together->plan()->ease, 15000);
+        QCOMPARE(writer->jumps(), jumps);
+
+        // Dropped to solo: its own glide down from where it is heard.
+        m_Server->setSyncAnswer("{\"delayMs\":0,\"tvs\":2,\"synced\":false,\"playing\":true}");
+        QVERIFY(m_Together->tick());
+        QTRY_VERIFY_WITH_TIMEOUT(m_Together->plan() && m_Together->plan()->move.toMs() == 0, 2000);
+        std::shared_ptr<const GlidePlan> down = m_Together->plan();
+        QVERIFY(down->scheduled && !down->prev);
+        QVERIFY2(std::abs(down->move.fromMs() - D_MS) <= 5, qPrintable(QString::number(down->move.fromMs())));
+        QTest::qWait(2000);
+        QVERIFY(writer->playingAtD());
+        QCOMPARE(writer->jumps(), jumps);
+
+        // Switched back on some 60 ms down: eased back onto the group's line.
+        m_Server->setSyncAnswer(answerAt(D_MS));
+        QVERIFY(m_Together->tick());
+        QTRY_VERIFY_WITH_TIMEOUT(m_Together->plan() && m_Together->plan()->move.toMs() == D_MS
+                                         && m_Together->plan()->ease, 2000);
+        const int off = m_Together->plan()->ease->fromMs();
+        QVERIFY2(off < -20 && off > -150, qPrintable(QString::number(off)));
+        QTest::qWait(1500);
+        QCOMPARE(writer->jumps(), jumps);
+        QVERIFY(!stream.failed());
+        stream.stop();
     }
 
     void framesWithNoArrivalTimeAreHeldAtMostASecond()

@@ -1,0 +1,1407 @@
+{
+ "about": "Per-TV picture settings (spec/strmlight-settings.md). rule: a streamJsonFor answer; host = the host's screen height, fps and its own bitrate (0 = automatic); tv = the TV's picture object; stream = the answer's stream object's width/height/fps/bitrateKbps (codec and audio are the host's, not pinned here). apply: the TV's picture object before, a POST body, the picture object after. Every apply case starts from `before` and runs the POST once.",
+ "rule": [
+  {
+   "name": "defaults, 2160 screen, host rate automatic (today's answer)",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 40000
+   }
+  },
+  {
+   "name": "defaults, 1080 screen, host rate automatic",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 15000
+   }
+  },
+  {
+   "name": "defaults, 1080 screen, host rate 25000 (the host's own rate is answered)",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "defaults, 2160 screen, host rate 25000",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "Auto, cap below the host rate",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 10000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 10000
+   }
+  },
+  {
+   "name": "Auto, cap above the host rate (never raised)",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 30000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "Auto, cap below the automatic rate",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 8000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 8000
+   }
+  },
+  {
+   "name": "Auto, cap above the automatic rate",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 40000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 15000
+   }
+  },
+  {
+   "name": "Fixed 8000",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 8000,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 8000
+   }
+  },
+  {
+   "name": "Fixed 8000 on a host with its own rate",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 8000,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 8000
+   }
+  },
+  {
+   "name": "Fixed above the host rate is answered as asked",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 60000,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 60000
+   }
+  },
+  {
+   "name": "Fixed 0 is the host rate (automatic)",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 40000
+   }
+  },
+  {
+   "name": "Fixed 0 is the host rate (set)",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "mode Fixed ignores the Auto cap",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 5000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "mode Auto ignores the fixed rate",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 5000,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "maxHeight 1080 on a 2160 screen, host rate automatic (the 1080 rate)",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 15000
+   }
+  },
+  {
+   "name": "maxHeight 1080 on a 2160 screen, host rate 40000 (the host's own rate stands)",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 40000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 40000
+   }
+  },
+  {
+   "name": "maxHeight 720 on a 2160 screen, host rate automatic",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 720
+   },
+   "stream": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "bitrateKbps": 8000
+   }
+  },
+  {
+   "name": "maxHeight 1440 on a 2160 screen, host rate automatic",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1440
+   },
+   "stream": {
+    "width": 2560,
+    "height": 1440,
+    "fps": 30,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "maxHeight above the screen: the screen (1080 screen, maxHeight 2160)",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 2160
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 15000
+   }
+  },
+  {
+   "name": "maxHeight equal to the screen",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 15000
+   }
+  },
+  {
+   "name": "maxHeight and Auto cap together",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 10000,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 10000
+   }
+  },
+  {
+   "name": "maxHeight and a cap above the lowered automatic rate",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 30000,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 15000
+   }
+  },
+  {
+   "name": "maxHeight and Fixed",
+   "host": {
+    "height": 2160,
+    "fps": 30,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 12000,
+    "maxHeight": 720
+   },
+   "stream": {
+    "width": 1280,
+    "height": 720,
+    "fps": 30,
+    "bitrateKbps": 12000
+   }
+  },
+  {
+   "name": "60 fps, 2160: automatic rate x1.5",
+   "host": {
+    "height": 2160,
+    "fps": 60,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 3840,
+    "height": 2160,
+    "fps": 60,
+    "bitrateKbps": 60000
+   }
+  },
+  {
+   "name": "60 fps, 1080: automatic rate x1.5",
+   "host": {
+    "height": 1080,
+    "fps": 60,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "bitrateKbps": 22500
+   }
+  },
+  {
+   "name": "60 fps, 2160 lowered to 1080: the 1080 rate x1.5",
+   "host": {
+    "height": 2160,
+    "fps": 60,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "bitrateKbps": 22500
+   }
+  },
+  {
+   "name": "31 fps counts as above 30",
+   "host": {
+    "height": 1080,
+    "fps": 31,
+    "bitrateKbps": 0
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 31,
+    "bitrateKbps": 22500
+   }
+  },
+  {
+   "name": "60 fps, host rate set: not multiplied",
+   "host": {
+    "height": 1080,
+    "fps": 60,
+    "bitrateKbps": 25000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 60,
+    "bitrateKbps": 25000
+   }
+  },
+  {
+   "name": "a low host rate (below 3000) is answered as set",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 2000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 2000
+   }
+  },
+  {
+   "name": "a low host rate with a cap above it",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 2000
+   },
+   "tv": {
+    "mode": "auto",
+    "capKbps": 5000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 2000
+   }
+  },
+  {
+   "name": "a low host rate with Fixed 0",
+   "host": {
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 2000
+   },
+   "tv": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "stream": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "bitrateKbps": 2000
+   }
+  }
+ ],
+ "apply": [
+  {
+   "name": "an empty post changes nothing",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {},
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "a post with no picture changes nothing",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "synced": true
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "every field",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": "fixed",
+     "capKbps": 20000,
+     "fixedKbps": 12000,
+     "maxHeight": 1440
+    }
+   },
+   "after": {
+    "mode": "fixed",
+    "capKbps": 20000,
+    "fixedKbps": 12000,
+    "maxHeight": 1440
+   }
+  },
+  {
+   "name": "a subset leaves the other fields as they were",
+   "before": {
+    "mode": "fixed",
+    "capKbps": 20000,
+    "fixedKbps": 12000,
+    "maxHeight": 1440
+   },
+   "post": {
+    "picture": {
+     "capKbps": 5000
+    }
+   },
+   "after": {
+    "mode": "fixed",
+    "capKbps": 5000,
+    "fixedKbps": 12000,
+    "maxHeight": 1440
+   }
+  },
+  {
+   "name": "mode back to auto",
+   "before": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 12000,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": "auto"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 12000,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "1500 is raised to 3000",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 1500
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 3000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "1 is raised to 3000",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "fixedKbps": 1
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 3000,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "2999 is raised to 3000",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 2999
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 3000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "3000 stays",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 3000
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 3000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "200000 is lowered to 150000",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 200000
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 150000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "fixedKbps 200000 is lowered to 150000",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "fixedKbps": 200000
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 150000,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "150000 stays",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "fixedKbps": 150000
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 150000,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "0 is the host's rate",
+   "before": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 8000,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 0,
+     "fixedKbps": 0
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "a negative number is 0",
+   "before": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": -5
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "a fraction is rounded (5000.4)",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 5000.4
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 5000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "a fraction is rounded (5000.5 up)",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "fixedKbps": 5000.5
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 5001,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "0.4 rounds to 0, the host's rate",
+   "before": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 0.4
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "0.6 rounds to 1, then is raised to 3000",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": 0.6
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 3000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "an unknown mode is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": "turbo"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "an unknown mode keeps the one kept",
+   "before": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 8000,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": "turbo"
+    }
+   },
+   "after": {
+    "mode": "fixed",
+    "capKbps": 0,
+    "fixedKbps": 8000,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "mode is not case-folded",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": "Fixed"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "mode that is not a string is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": 1
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "maxHeight 900 is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "maxHeight": 900
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "maxHeight 900 keeps the one kept",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "post": {
+    "picture": {
+     "maxHeight": 900
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   }
+  },
+  {
+   "name": "maxHeight 720 is taken",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "maxHeight": 720
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 720
+   }
+  },
+  {
+   "name": "maxHeight 2160 is taken",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "maxHeight": 2160
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 2160
+   }
+  },
+  {
+   "name": "maxHeight 0 is the screen",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 1080
+   },
+   "post": {
+    "picture": {
+     "maxHeight": 0
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "maxHeight 1080.5 is not in the list: ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "maxHeight": 1080.5
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "capKbps as a string is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": "5000"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "capKbps as a string keeps the one kept",
+   "before": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": "5000"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "fixedKbps as a bool is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "fixedKbps": true
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "maxHeight as a string is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "maxHeight": "1080"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "null is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "capKbps": null
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "picture that is a string is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": "fixed"
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "picture that is an array is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": [
+     {
+      "mode": "fixed"
+     }
+    ]
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "picture null is ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": null
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 20000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "a bad field does not stop a good one",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "mode": "turbo",
+     "capKbps": 5000,
+     "maxHeight": 900,
+     "fixedKbps": "1"
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 5000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  },
+  {
+   "name": "unknown keys inside picture are ignored",
+   "before": {
+    "mode": "auto",
+    "capKbps": 0,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   },
+   "post": {
+    "picture": {
+     "hdr": true,
+     "capKbps": 5000
+    }
+   },
+   "after": {
+    "mode": "auto",
+    "capKbps": 5000,
+    "fixedKbps": 0,
+    "maxHeight": 0
+   }
+  }
+ ]
+}

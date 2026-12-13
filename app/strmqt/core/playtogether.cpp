@@ -8,6 +8,7 @@
 #include <QJsonValue>
 
 #include <chrono>
+#include <algorithm>
 #include <cmath>
 #include <future>
 
@@ -39,11 +40,18 @@ std::optional<QStringList> listOf(const QJsonValue& value, bool (*keep)(const QS
     return out;
 }
 
+// One decimal, never "-0.0" (the protocol's Numbers rule).
+QByteArray oneDecimal(double v)
+{
+    QByteArray s = QByteArray::number(v, 'f', 1);
+    return s == "-0.0" ? QByteArray("0.0") : s;
+}
+
 // A non-negative measurement, one decimal; left out when it is not one.
 void number(QByteArray& b, const char* key, double v)
 {
     if (v >= 0 && std::isfinite(v)) {
-        b += QByteArray(",\"") + key + "\":" + QByteArray::number(v, 'f', 1);
+        b += QByteArray(",\"") + key + "\":" + oneDecimal(v);
     }
 }
 
@@ -51,7 +59,7 @@ void number(QByteArray& b, const char* key, double v)
 void signedNumber(QByteArray& b, const char* key, double v)
 {
     if (std::isfinite(v)) {
-        b += QByteArray(",\"") + key + "\":" + QByteArray::number(v, 'f', 1);
+        b += QByteArray(",\"") + key + "\":" + oneDecimal(v);
     }
 }
 
@@ -193,6 +201,7 @@ bool PlayTogether::tickHere()
         QMutexLocker lock(&m_Lock);
         m_Prev.reset();
         m_Move = DelayMove::hold(0);
+        m_Target.reset();
         return false;
     }
     std::optional<Answer> a = reply.ok ? answer(reply.body) : std::nullopt;
@@ -215,6 +224,7 @@ bool PlayTogether::tickHere()
             m_Synced = a->synced;
             m_Playing = a->playing;
             m_Tunables = a->tunables;
+            m_Target = a->target;
             m_AnsweredAtNs = m_ClockNs();
             if (a->settings) {
                 m_Settings = a->settings;
@@ -223,6 +233,7 @@ bool PlayTogether::tickHere()
         } else if (m_ClockNs() - m_AnsweredAtNs > kKeepMs * 1'000'000LL) {
             m_Prev.reset();
             m_Move = DelayMove::hold(0);
+            m_Target.reset();
         }
     }
     if (settings) {
@@ -296,6 +307,7 @@ std::optional<PlayTogether::Answer> PlayTogether::answer(const QByteArray& body)
     if (a.value("settings").isObject()) {
         answer.settings = Settings::fromJson(a.value("settings").toObject());
     }
+    answer.target = PictureTarget::fromJson(a.value("target"));
     return answer;
 }
 
@@ -303,7 +315,7 @@ QByteArray PlayTogether::reportJson() const
 {
     QMutexLocker lock(&m_Lock);
     const Report* r = m_Report ? &*m_Report : nullptr;
-    QByteArray b = QByteArray("{\"v\":2,\"picture\":") + (m_Picture ? "true" : "false");
+    QByteArray b = QByteArray("{\"v\":4,\"picture\":") + (m_Picture ? "true" : "false");
     double p50 = r ? r->p50Ms : m_LatencyMs;
     double p95 = r ? r->p95Ms : m_LatencyMs;
     number(b, "p50Ms", p50);
@@ -317,8 +329,84 @@ QByteArray PlayTogether::reportJson() const
         b += ",\"late\":" + QByteArray::number(r->late) + ",\"underruns\":" + QByteArray::number(r->underruns);
     }
     b += ",\"route\":" + Json::quote(currentRoute());
-    b += QByteArray(",\"held\":") + ((r ? r->held : m_Held) ? "true" : "false") + "}";
-    return b;
+    b += QByteArray(",\"held\":") + ((r ? r->held : m_Held) ? "true" : "false");
+    if (!m_AvMode.isEmpty()) {
+        Av av;
+        av.mode = m_AvMode;
+        av.soundMs = m_AvSoundMs;
+        av.pictureMs = m_AvPictureMs;
+        av.pictureTargetMs = m_AvPictureTargetMs;
+        av.easeMs = m_AvEaseMs;
+        av.offsetMs = m_AvOffsetMs;
+        b += ",\"av\":" + avJson(av);
+    }
+    return b + "}";
+}
+
+QByteArray PlayTogether::avJson(const Av& av)
+{
+    QByteArray b = "{\"mode\":" + Json::quote(av.mode);
+    number(b, "soundMs", av.soundMs);
+    number(b, "pictureMs", av.pictureMs);
+    number(b, "pictureTargetMs", av.pictureTargetMs);
+    if (std::isfinite(av.easeMs)) {
+        QByteArray ease = QByteArray::number(av.easeMs, 'f', 1);
+        // An ease that rounds to nothing is left out, never written as -0.0.
+        if (ease != "0.0" && ease != "-0.0") {
+            b += ",\"easeMs\":" + ease;
+        }
+    }
+    b += ",\"offsetMs\":" + QByteArray::number(av.offsetMs);
+    return b + "}";
+}
+
+QString PlayTogether::soundMode(bool atD, bool down, bool easing, const QString& lastAtDMode, qint64 offDNs)
+{
+    if (atD) {
+        return down ? "down" : easing ? "easing" : "atD";
+    }
+    return !lastAtDMode.isEmpty() && offDNs < kAvAsSoonAfterNs ? lastAtDMode : QString("asSoon");
+}
+
+void PlayTogether::setAudioAv(const QString& mode, double soundMs, double easeMs, int offsetMs)
+{
+    QMutexLocker lock(&m_Lock);
+    m_AvMode = mode;
+    m_AvSoundMs = soundMs;
+    m_AvEaseMs = easeMs;
+    m_AvOffsetMs = offsetMs;
+}
+
+void PlayTogether::setPictureAv(double pictureMs, double pictureTargetMs)
+{
+    QMutexLocker lock(&m_Lock);
+    m_AvPictureMs = pictureMs;
+    m_AvPictureTargetMs = pictureTargetMs;
+}
+
+std::optional<PictureTarget> PlayTogether::target() const
+{
+    if (m_Stopped) {
+        return std::nullopt;
+    }
+    QMutexLocker lock(&m_Lock);
+    return m_Target;
+}
+
+qint64 PlayTogether::lipSyncNs() const
+{
+    QMutexLocker lock(&m_Lock);
+    return m_Playing ? m_LipSyncNs.load() : 0;
+}
+
+qint64 PlayTogether::ownSoundNs() const
+{
+    return m_LipSyncNs.load();
+}
+
+void PlayTogether::setLipSyncNs(qint64 ns)
+{
+    m_LipSyncNs = std::max<qint64>(0, ns);
 }
 
 QString PlayTogether::currentRoute() const

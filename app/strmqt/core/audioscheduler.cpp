@@ -21,6 +21,28 @@ qint64 jround(double x)
     return qint64(std::floor(x + 0.5));
 }
 
+// The picture's lip-sync hold moves only by more than this, so it does not
+// judder; it is never longer than kMaxHoldNs (a garbage estimate).
+constexpr qint64 kHoldDeadbandNs = 10'000'000LL;
+constexpr qint64 kMaxHoldNs = 1'000'000'000LL;
+// A hold change this large is logged.
+constexpr qint64 kHoldLogNs = 50'000'000LL;
+
+// As Android's PassthroughSchedule.videoHoldNs (the offset already in the
+// latency): currentNs while the new one is within the deadband of it.
+qint64 holdNs(double latencyMs, qint64 currentNs, qint64 noHold)
+{
+    if (!std::isfinite(latencyMs)) {
+        return currentNs;
+    }
+    const double ns = latencyMs * 1e6;
+    const qint64 hold = ns <= 0 ? 0 : ns >= double(kMaxHoldNs) ? kMaxHoldNs : jround(ns);
+    if (currentNs != noHold && std::abs(hold - currentNs) <= kHoldDeadbandNs) {
+        return currentNs;
+    }
+    return hold;
+}
+
 }
 
 int AudioScheduler::Packet::frames() const
@@ -283,6 +305,10 @@ int AudioScheduler::pump()
         if (m_Host) {
             m_Host->clear();
         }
+        // Nothing is heard: the receiver is not told it settles, nor the host
+        // a mode of a sound that is not playing.
+        publishSettling(false);
+        m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
         return 5;
     }
     if (m_SinkChanged) {
@@ -297,6 +323,27 @@ int AudioScheduler::pump()
     m_AheadFrames = aheadFrames(tunables);
     m_Schedule.setReportWindowS(tunables.reportWindowS);
     noteMove(move);
+    // Dropped to solo at D (switched off, or an older host's {0,0,0}): down to
+    // its floor at the glide rate, from where it is heard now, as a move of
+    // its own, not a jump.
+    if (move.fromMs() == 0 && move.toMs() == 0 && m_PlayingAtD && m_PlayedAtD && !m_ReachedAsSoon
+        && m_LastDelayNs > 0) {
+        if (!m_SoloDown) {
+            m_SoloDown = DelayMove(int(m_LastDelayNs / 1'000'000LL), 0, m_LastHostNs, tunables.glideRatePct);
+            qInfo() << "StrmQt audio: on its own, down from" << m_SoloDown->fromMs() << "ms";
+        }
+        prev.reset();
+        move = *m_SoloDown;
+    }
+    else {
+        m_SoloDown.reset();
+    }
+    if (m_Host && m_Host->takeNewSession()) {
+        // A new session of the host's (a re-subscribe, a rejoin): counted
+        // afresh, as its lost blocks are, not on from the last.
+        m_PastDue = 0;
+        m_Jumps = 0;
+    }
     // The host's own sound while it plays; Moonlight's otherwise.
     bool useHost = m_Host && m_Host->playing();
     if (useHost != m_OnStrm.load()) {
@@ -354,13 +401,32 @@ int AudioScheduler::pump()
     publishPlan(prev, move, atD);
     noteStep(atD, wantScheduled, now, tunables);
     if (m_PlayingAtD && !atD) {
-        // Back to as soon as it can: that delay is measured afresh.
+        // Back to as soon as it can: that delay is measured afresh, and until
+        // it is the picture keeps the delay it had (its floor), not a jump.
+        m_LastAtDMode = m_ReachedAsSoon ? QString() : atDMode();
+        m_LeftDAtNs = now;
         m_AsSoonSamples = 0;
+        m_Ease.reset();
+        m_Followed.reset();
+        if (m_PlayedAtD) {
+            // (Only this stay's figure: none played at D, none to keep.)
+            seedLipSync(m_LastDelayNs);
+        }
     }
+    else if (!m_PlayingAtD && atD) {
+        m_EnteringD = true;
+        m_PlayedAtD = false;
+    }
+    m_WaitingAtD = waiting;
     m_PlayingAtD = atD;
     m_PlayingAtDShown = atD;
+    if (atD) {
+        // At D the picture follows D (the plan), not this.
+        clearLipSync();
+    }
     if (waiting) {
         // Its packet kept and nothing dropped.
+        publishSettling(false);
         if (m_Packet && m_Packet->host) {
             publishDelay(m_Plan->delayNs(hostNsOf(*m_Packet, m_Frame, base)));
         }
@@ -369,6 +435,9 @@ int AudioScheduler::pump()
     }
     if (!scheduled) {
         publishDelay(0);
+        // Joining (D wanted, not there yet), it is settling; alone, as soon as
+        // it can is where it plays.
+        publishSettling(wantScheduled);
         m_Resync = false;
         endStretch();
         if (m_Packet && m_Written - head > m_AheadFrames + 2LL * m_SamplesPerFrame) {
@@ -380,6 +449,7 @@ int AudioScheduler::pump()
         }
         if (m_Packet) {
             measureAsSoon(*m_Packet, m_Frame, playAt, clock, base);
+            publishLipSync();
             write(m_Packet->pcm.data() + m_Frame * m_Channels, m_Packet->frames() - m_Frame);
             m_Packet.reset();
             dropStale(now);
@@ -407,17 +477,77 @@ int AudioScheduler::pump()
     qint64 jumpNs = qint64(tunables.jumpMs) * 1'000'000LL;
     // Not decided on Moonlight's sound while the host's own is still starting.
     if (m_Gate.undecided() && CaptureSchedule::mayDecideJoin(m_OnStrm.load(), m_Host && m_Host->starting())) {
-        // Decided once, at the first packet at D (GlidePlan::isJoiner).
-        m_Gate.decide(GlidePlan::isJoiner(prev, move, hostNs, m_Plan->asSoonNs, jumpNs));
+        // Decided once, at the first packet at D. Never a joiner: a player
+        // coming to D is heard all the way and eases onto the line (below)
+        // rather than wait, muted, and jump to it.
+        m_Gate.decide(false);
     }
+    if (m_EnteringD) {
+        // From where it was heard (as soon as it can) onto the line, at the
+        // glide rate: its smoothed as-soon delay, else where this packet would
+        // be heard written now, as soon as it can.
+        m_EnteringD = false;
+        // Never from under its floor at D, and with what the stretch holds
+        // once it starts: an ease from under it drops blocks past due
+        // (GlidePlan::easeStartNs, Android 0.9.5-rc5). Its floor at D for the
+        // line too: m_Plan->asSoonNs is still the as-soon one on this packet,
+        // and heard under that floor is then simply on the line.
+        const qint64 floorAtD = std::max(m_Plan->asSoonNs, scheduledAsSoonNs(now));
+        const qint64 heldNow = qint64(m_Stretch.startHoldFrames()) * 1'000'000'000LL / m_Rate;
+        const qint64 heard = GlidePlan::easeStartNs(m_AsSoonSamples >= kAsSoonSamples
+                                                            ? jround(m_AsSoonMeasuredNs)
+                                                            : clock->at(*playAt) + m_OffsetNs - hostNs,
+                                                    heldNow, floorAtD);
+        m_Ease = heard < 0 ? std::nullopt
+                           : GlidePlan::easeOnto(heard, GlidePlan::delayNsFor(prev, move, hostNs, floorAtD),
+                                                 hostNs, jumpNs, tunables.glideRatePct);
+        if (m_Ease) {
+            qInfo() << "StrmQt audio: easing onto D from" << heard / 1'000'000 << "ms (" << m_Ease->fromMs()
+                    << "ms off)";
+        }
+        publishPlan(prev, move, true);
+    }
+    else {
+        // The line under it changed (switched back on, the host's solo or
+        // re-sync move, its own glide down replaced, a new group move): eased
+        // from where it is heard now onto the new one, never a jump; the old
+        // ease is in that, so it is not counted twice.
+        const bool lineChanged = m_Followed && !(GlidePlan::sameMove(m_Followed->prev, prev)
+                                                 && GlidePlan::sameMove(m_Followed->move, move));
+        std::optional<DelayMove> next = GlidePlan::easeAfter(m_Followed.get(), prev, move, m_Plan->asSoonNs, hostNs,
+                                                             tunables.glideRatePct);
+        if (lineChanged) {
+            qInfo().noquote() << QString("StrmQt audio: the line changed under it (move %1->%2 ms), %3")
+                                         .arg(move.fromMs())
+                                         .arg(move.toMs())
+                                         .arg(next ? QString("%1 ms off it, easing").arg(next->fromMs())
+                                                   : QString("on it"));
+        }
+        if (next != m_Ease) {
+            m_Ease = next;
+            publishPlan(prev, move, true);
+        }
+        if (m_Ease && m_Plan->easedIn(hostNs)) {
+            m_Ease.reset();
+            publishPlan(prev, move, true);
+        }
+    }
+    m_Followed = m_Plan;
     m_AtLine = GlidePlan::lineAtFloor(prev, move, hostNs, m_Plan->asSoonNs, jumpNs);
-    if (move.toMs() == 0 && !GlidePlan::underPrev(prev, move, hostNs) && m_Plan->atFloor(hostNs)) {
+    if (move.toMs() == 0 && !GlidePlan::underPrev(prev, move, hostNs) && m_Plan->atFloor(hostNs)
+        && std::abs(m_Plan->easeNs(hostNs)) <= jumpNs) {
         // Down the line to its floor: as soon as it can from here, this packet first.
         m_ReachedAsSoon = true;
         return 0;
     }
     qint64 delayNs = m_Plan->delayNs(hostNs);
+    m_LastDelayNs = delayNs;
+    m_LastHostNs = hostNs;
+    m_PlayedAtD = true;
     publishDelay(delayNs);
+    // Easing onto the line, or at its floor under it (or just over it), the
+    // delay given is about the sound's own arrival still (GlidePlan::settling).
+    publishSettling(m_Plan->settling(hostNs));
     double speed = m_Plan->speed(hostNs);
     qint64 due = clock->localAt(hostNs + delayNs) - m_OffsetNs;
     // What the stretch holds is heard before this packet.
@@ -534,12 +664,84 @@ void AudioScheduler::publishPlan(const std::optional<DelayMove>& prev, const Del
         // stop() clears the plan; a writer outliving it must not put one back.
         return;
     }
+    const std::optional<DelayMove> e = scheduled ? m_Ease : std::nullopt;
     const GlidePlan* p = m_Plan.get();
-    if (p && p->prev == prev && p->move == move && p->asSoonNs == m_PlanAsSoonNs && p->scheduled == scheduled) {
+    if (p && p->prev == prev && p->move == move && p->asSoonNs == m_PlanAsSoonNs && p->scheduled == scheduled
+        && p->ease == e) {
         return;
     }
-    m_Plan = std::make_shared<const GlidePlan>(prev, move, m_PlanAsSoonNs, scheduled);
+    m_Plan = std::make_shared<const GlidePlan>(prev, move, m_PlanAsSoonNs, scheduled, e);
     m_Together->setPlan(m_Plan);
+}
+
+void AudioScheduler::publishSettling(bool settling)
+{
+    if (m_Host) {
+        m_Host->setSettling(m_OnStrm.load() && settling);
+    }
+}
+
+void AudioScheduler::publishLipSync()
+{
+    if (m_AsSoonSamples < kAsSoonSamples) {
+        return;
+    }
+    const qint64 hold = holdNs(m_AsSoonMeasuredNs / 1e6, m_LipSyncNs, kNoHold);
+    if (hold == m_LipSyncNs) {
+        return;
+    }
+    if (m_LipSyncNs == kNoHold || std::abs(hold - m_LipSyncNs) > kHoldLogNs) {
+        qInfo() << "StrmQt audio: the picture waits" << hold / 1'000'000 << "ms for its sound";
+    }
+    m_LipSyncNs = hold;
+    m_Together->setLipSyncNs(hold);
+}
+
+void AudioScheduler::seedLipSync(qint64 ns)
+{
+    if (ns <= 0) {
+        return;
+    }
+    m_LipSyncNs = ns;
+    m_Together->setLipSyncNs(ns);
+}
+
+void AudioScheduler::clearLipSync()
+{
+    if (m_LipSyncNs == kNoHold) {
+        return;
+    }
+    m_LipSyncNs = kNoHold;
+    m_Together->setLipSyncNs(0);
+}
+
+QString AudioScheduler::atDMode() const
+{
+    const bool down = m_SoloDown || (m_LastMove && m_LastMove->toMs() == 0 && m_LastMove->fromMs() > 0);
+    return PlayTogether::soundMode(true, down, m_Ease.has_value(), QString(), 0);
+}
+
+void AudioScheduler::publishAv(qint64 now)
+{
+    const bool measured = m_AsSoonSamples >= kAsSoonSamples;
+    const QString mode = m_PlayingAtD ? atDMode()
+                                      : PlayTogether::soundMode(false, false, false, m_LastAtDMode, now - m_LeftDAtNs);
+    double soundMs;
+    double easeMs = 0;
+    if (mode == QLatin1String("asSoon")) {
+        soundMs = measured ? m_AsSoonMeasuredNs / 1e6 : std::nan("");
+    }
+    else if (!m_PlayingAtD) {
+        // Just off D, not yet said: where it was last heard at D.
+        soundMs = double(m_LastDelayNs) / 1e6;
+    }
+    else {
+        // Not heard at D yet this stay (waiting for a rebuilt sink, or no packet yet): not known.
+        const bool heard = m_PlayedAtD && !m_WaitingAtD;
+        soundMs = heard ? double(m_LastDelayNs) / 1e6 : std::nan("");
+        easeMs = heard && m_Ease && m_Plan ? double(m_Plan->easeNs(m_LastHostNs)) / 1e6 : 0;
+    }
+    m_Together->setAudioAv(mode, soundMs, easeMs, int(jround(double(m_OffsetNs) / 1e6)));
 }
 
 qint64 AudioScheduler::asSoonNs(qint64 now)
@@ -761,6 +963,7 @@ void AudioScheduler::noteLead(qint64 now)
         report.jitterMs = double(late[1] - late[0]) / 1e6;
         m_Together->setLatencyMs(report.p95Ms);
     }
+    publishAv(now);
     qint64 asSoon = asSoonNs(now);
     report.route = m_Route;
     report.errorMs = m_PlayingAtD ? m_SmoothedErrorNs / 1e6 : std::nan("");
@@ -809,10 +1012,12 @@ void AudioScheduler::stop()
         m_Thread.join();
     }
     m_Running = false;
-    // The picture follows no plan of a stream that has stopped.
+    // The picture follows no plan of a stream that has stopped, nor its delay.
     if (m_Plan) {
         m_Together->clearPlan(m_Plan);
     }
+    m_Together->setLipSyncNs(0);
+    m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
 }
 
 }

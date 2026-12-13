@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/vectors">
         <file>sync/delay-moves.json</file>
+        <file>sync/av-sync.json</file>
         <file>audio/flac-extra.json</file>
         <file>audio/flac-16-44100-2.json</file>
         <file>audio/flac-16-48000-2.json</file>

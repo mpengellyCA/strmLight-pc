@@ -337,6 +337,42 @@ class HostSoundIntegrationTest : public QObject
         return out;
     }
 
+    // Comes to D as a player does (Android 0.9.5-rc4): an ease from where it
+    // is first heard, some 7 s at 3 %, then the few ms the stretch leaves at
+    // its end trimmed out. Waits for both; false if it did not.
+    bool settle()
+    {
+        const qint64 t0 = nowNs();
+        if (!QTest::qWaitFor([this] { return m_Writer->onHostSound(); }, 3000)) {
+            return false;
+        }
+        if (!QTest::qWaitFor([this] {
+                auto plan = m_Together->plan();
+                return m_Writer->playingAtD() && plan && plan->scheduled && !plan->ease;
+            }, 15000)) {
+            return false;
+        }
+        // (The stretch's flush at the ease's end leaves up to a few ms, which
+        // the trim takes out over some 20 s, its PI swinging a tenth of a ms
+        // or so after: waited out to within 0.15 ms, steady for half a second.)
+        qint64 steadySince = 0;
+        const bool trimmed = QTest::qWaitFor([this, &steadySince] {
+            if (std::abs(m_Writer->smoothedErrorMs()) >= 0.15) {
+                steadySince = 0;
+                return false;
+            }
+            if (steadySince == 0) {
+                steadySince = nowNs();
+            }
+            return nowNs() - steadySince > 500 * MS;
+        }, 50000);
+        qInfo() << "settled in" << (nowNs() - t0) / 1'000'000 << "ms";
+        return trimmed;
+    }
+
+    // A block well after now, at the start of a cycle (as block 300 was).
+    static qint64 blockAhead(const Host& host) { return (host.sent() / CYCLE + 2) * CYCLE; }
+
     static qint64 worst(const std::vector<Heard>& h)
     {
         qint64 w = 0;
@@ -408,15 +444,16 @@ private slots:
         Moonlight moonlight(m_Writer);
         Host host(*m_Audio);
         host.start();
-        QTRY_VERIFY_WITH_TIMEOUT(m_Writer->onHostSound(), 3000);
-        QTest::qWait(1500);
+        QVERIFY(settle());
+        // In step it is trimmed, never nudged (while it eased it glided).
+        const int nudges = m_Writer->nudges();
         const qint64 from = nowNs();
         QTest::qWait(3000);
         host.stop();
         const std::vector<Heard> h = heard(host, from - D_MS * MS);
         QVERIFY2(h.size() > size_t(2 * RATE), qPrintable(QString::number(h.size())));
         QVERIFY2(worst(h) < 2 * MS, qPrintable(QString("host sound %1 ms off D").arg(worst(h) / 1e6)));
-        QCOMPARE(m_Writer->nudges(), 0);
+        QCOMPARE(m_Writer->nudges(), nudges);
     }
 
     void aChirpLandsSampleExact()
@@ -425,8 +462,7 @@ private slots:
         Moonlight moonlight(m_Writer);
         Host host(*m_Audio, true);
         host.start();
-        QTRY_VERIFY_WITH_TIMEOUT(m_Writer->onHostSound(), 3000);
-        QTest::qWait(1500);
+        QVERIFY(settle());
         const qint64 chirpAt = nowNs() + 200 * MS;
         m_Audio->send(m_Audio->control(0, FakeAudioHost::chirps(1, {chirpAt})));
         QTest::qWait(200 + D_MS + 500);
@@ -467,8 +503,10 @@ private slots:
                 break;
             }
         }
+        // Within what the trim leaves after the ease (settle(): 0.15 ms) and a
+        // sample: no longer sample-exact straight after a join, as on Android.
         const qint64 off = heardCross - idealCross;
-        QVERIFY2(std::abs(off) <= 1'000'000'000LL / RATE,
+        QVERIFY2(std::abs(off) <= 170'000,
                  qPrintable(QString("the chirp heard %1 us off c + D").arg(off / 1e3)));
     }
 
@@ -477,15 +515,17 @@ private slots:
         QVERIFY(begin());
         Moonlight moonlight(m_Writer);
         Host host(*m_Audio);
-        host.nackThis = 300;
         host.start();
-        QTRY_VERIFY_WITH_TIMEOUT(host.sent() > 300 + D_MS / 10 + 50, 8000);
+        QVERIFY(settle());
+        const qint64 b = blockAhead(host);
+        host.nackThis = b;
+        QTRY_VERIFY_WITH_TIMEOUT(host.sent() > b + D_MS / 10 + 50, 8000);
         host.stop();
         QCOMPARE(host.resent.load(), 1);
         std::set<int> frames;
         qint64 off = 0;
-        for (const Heard& x : heard(host, host.captureNs(250))) {
-            if (x.seq == 300) {
+        for (const Heard& x : heard(host, host.captureNs(b - 50))) {
+            if (x.seq == b) {
                 frames.insert(int(x.frame));
                 off = std::max(off, std::abs(x.offNs));
             }
@@ -499,23 +539,25 @@ private slots:
         QVERIFY(begin());
         Moonlight moonlight(m_Writer);
         Host host(*m_Audio);
-        host.swapThis = 300;
         host.start();
-        QTRY_VERIFY_WITH_TIMEOUT(host.sent() > 300 + D_MS / 10 + 50, 8000);
+        QVERIFY(settle());
+        const qint64 b = blockAhead(host);
+        host.swapThis = b;
+        QTRY_VERIFY_WITH_TIMEOUT(host.sent() > b + D_MS / 10 + 50, 8000);
         host.stop();
-        const std::vector<Heard> h = heard(host, host.captureNs(250) + D_MS * MS);
+        const std::vector<Heard> h = heard(host, host.captureNs(b - 50) + D_MS * MS);
         qint64 last = -1;
         int seen299 = 0, seen300 = 0, seen301 = 0;
         for (const Heard& x : h) {
-            if (x.heardNs > host.captureNs(350) + D_MS * MS) {
+            if (x.heardNs > host.captureNs(b + 50) + D_MS * MS) {
                 break;
             }
             const qint64 position = x.seq * BLOCK + qint64(x.frame);
             QVERIFY2(position >= last, qPrintable(QString("block %1 heard after %2").arg(x.seq).arg(last / BLOCK)));
             last = position;
-            seen299 += x.seq == 299;
-            seen300 += x.seq == 300;
-            seen301 += x.seq == 301;
+            seen299 += x.seq == b - 1;
+            seen300 += x.seq == b;
+            seen301 += x.seq == b + 1;
         }
         QVERIFY(seen299 > BLOCK - 4 && seen300 > BLOCK - 4 && seen301 > BLOCK - 4);
         QVERIFY2(worst(h) < 2 * MS, qPrintable(QString("%1 ms off D").arg(worst(h) / 1e6)));
@@ -526,11 +568,13 @@ private slots:
         QVERIFY(begin());
         Moonlight moonlight(m_Writer);
         Host host(*m_Audio);
-        host.dropThis = 300;
         host.start();
-        QTRY_VERIFY_WITH_TIMEOUT(host.sent() > 300 + D_MS / 10 + 50, 8000);
+        QVERIFY(settle());
+        const qint64 b = blockAhead(host);
+        host.dropThis = b;
+        QTRY_VERIFY_WITH_TIMEOUT(host.sent() > b + D_MS / 10 + 50, 8000);
         host.stop();
-        const qint64 hole = host.captureNs(300) + D_MS * MS;
+        const qint64 hole = host.captureNs(b) + D_MS * MS;
         // Its place is filled from the host's stream, not Moonlight's, and
         // what is around it stays on D.
         const std::vector<float> left = m_Sink->left();
@@ -562,10 +606,11 @@ private slots:
         QVERIFY2(faded > BLOCK - 20, qPrintable(QString::number(faded)));
         // Then block 301 ramped in from nothing: its first sample near 0,
         // its last its own value.
+        // (The lowest about the hole's end: settle() leaves up to 0.15 ms.)
         float rampFirst = -1, rampLast = -1;
         for (size_t k = 0; k < left.size(); k++) {
             const qint64 at = m_Sink->heardNs(qint64(k));
-            if (at >= hole + 10 * MS && rampFirst < 0) {
+            if (at >= hole + 9800'000 && at < hole + 10'300'000 && (rampFirst < 0 || left[k] < rampFirst)) {
                 rampFirst = left[k];
             }
             if (at < hole + 20 * MS - 100'000) {

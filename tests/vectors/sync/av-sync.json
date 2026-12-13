@@ -1,0 +1,532 @@
+{
+ "about": "Sync v4 av report and host authority (spec/sync-authority.md, spec/sync-report.md). encode: a TV's figures (snapshot; a missing or null key is not known) and the exact av text it writes (json). decode: av text and what the host keeps (kept; null = not known; kept null = av is not an object, so no av). target: an answer's target text and what the TV keeps. soloMove: the per-device move the host sends a TV it drops from the group (soundMs unknown -> move null). resync: the group's move re-stamped for a TV switched back on, used only when the group's move is older than the TV's solo move, so it has started (delayNowMs is groupMove's D at hostNowNs, a float, to 4 decimals or better). Numbers: ms figures one decimal, rounded half up from the shortest decimal form (Java %.1f, Locale.ROOT); ms-to-integer rounding is half up (Math.round); atHostNs and hostNowNs are decimal strings (int64).",
+ "encode": [
+  {
+   "about": "at D, everything known, ease still to go (negative)",
+   "snapshot": {
+    "mode": "atD",
+    "soundMs": 482.0,
+    "pictureMs": 480.5,
+    "pictureTargetMs": 483.0,
+    "easeMs": -12.0,
+    "offsetMs": 150
+   },
+   "json": "{\"mode\":\"atD\",\"soundMs\":482.0,\"pictureMs\":480.5,\"pictureTargetMs\":483.0,\"easeMs\":-12.0,\"offsetMs\":150}"
+  },
+  {
+   "about": "easing, positive ease",
+   "snapshot": {
+    "mode": "easing",
+    "soundMs": 300.0,
+    "pictureMs": 300.0,
+    "pictureTargetMs": 300.0,
+    "easeMs": 8.4,
+    "offsetMs": 0
+   },
+   "json": "{\"mode\":\"easing\",\"soundMs\":300.0,\"pictureMs\":300.0,\"pictureTargetMs\":300.0,\"easeMs\":8.4,\"offsetMs\":0}"
+  },
+  {
+   "about": "easeMs 0 is left out",
+   "snapshot": {
+    "mode": "atD",
+    "soundMs": 482.0,
+    "pictureMs": 482.0,
+    "pictureTargetMs": 482.0,
+    "easeMs": 0.0,
+    "offsetMs": 150
+   },
+   "json": "{\"mode\":\"atD\",\"soundMs\":482.0,\"pictureMs\":482.0,\"pictureTargetMs\":482.0,\"offsetMs\":150}"
+  },
+  {
+   "about": "easeMs that rounds to 0.0 (positive or negative) is left out, never written -0.0",
+   "snapshot": {
+    "mode": "atD",
+    "soundMs": 482.0,
+    "pictureMs": 482.0,
+    "pictureTargetMs": 482.0,
+    "easeMs": -0.04,
+    "offsetMs": 150
+   },
+   "json": "{\"mode\":\"atD\",\"soundMs\":482.0,\"pictureMs\":482.0,\"pictureTargetMs\":482.0,\"offsetMs\":150}"
+  },
+  {
+   "about": "as soon as it can: sound delay not measured yet, so soundMs is left out; picture at its floor",
+   "snapshot": {
+    "mode": "asSoon",
+    "pictureMs": 0.0,
+    "pictureTargetMs": 0.0,
+    "easeMs": 0.0,
+    "offsetMs": -40
+   },
+   "json": "{\"mode\":\"asSoon\",\"pictureMs\":0.0,\"pictureTargetMs\":0.0,\"offsetMs\":-40}"
+  },
+  {
+   "about": "gliding down: negative offset, picture ahead of its target",
+   "snapshot": {
+    "mode": "down",
+    "soundMs": 210.0,
+    "pictureMs": 230.2,
+    "pictureTargetMs": 210.0,
+    "easeMs": -20.2,
+    "offsetMs": -25
+   },
+   "json": "{\"mode\":\"down\",\"soundMs\":210.0,\"pictureMs\":230.2,\"pictureTargetMs\":210.0,\"easeMs\":-20.2,\"offsetMs\":-25}"
+  },
+  {
+   "about": "one-decimal rounding to one decimal (no x.x5 edge values: writers differ on them)",
+   "snapshot": {
+    "mode": "atD",
+    "soundMs": 482.26,
+    "pictureMs": 482.34,
+    "pictureTargetMs": 0.06,
+    "easeMs": -3.76,
+    "offsetMs": 0
+   },
+   "json": "{\"mode\":\"atD\",\"soundMs\":482.3,\"pictureMs\":482.3,\"pictureTargetMs\":0.1,\"easeMs\":-3.8,\"offsetMs\":0}"
+  },
+  {
+   "about": "rounding carries over a whole ms",
+   "snapshot": {
+    "mode": "atD",
+    "soundMs": 99.96,
+    "pictureMs": 0.04,
+    "pictureTargetMs": 1000.0,
+    "easeMs": -0.96,
+    "offsetMs": 10
+   },
+   "json": "{\"mode\":\"atD\",\"soundMs\":100.0,\"pictureMs\":0.0,\"pictureTargetMs\":1000.0,\"easeMs\":-1.0,\"offsetMs\":10}"
+  },
+  {
+   "about": "a figure NaN or negative on the TV (not measured) is left out",
+   "snapshot": {
+    "mode": "asSoon",
+    "soundMs": null,
+    "pictureMs": -1.0,
+    "pictureTargetMs": null,
+    "offsetMs": 0
+   },
+   "json": "{\"mode\":\"asSoon\",\"offsetMs\":0}"
+  }
+ ],
+ "decode": [
+  {
+   "about": "a whole, well-formed av",
+   "json": "{\"mode\":\"atD\",\"soundMs\":482.0,\"pictureMs\":480.5,\"pictureTargetMs\":483.0,\"easeMs\":-12.0,\"offsetMs\":150}",
+   "kept": {
+    "mode": "atD",
+    "soundMs": 482.0,
+    "pictureMs": 480.5,
+    "pictureTargetMs": 483.0,
+    "easeMs": -12.0,
+    "offsetMs": 150
+   }
+  },
+  {
+   "about": "easeMs missing means 0; soundMs missing is not known",
+   "json": "{\"mode\":\"asSoon\",\"pictureMs\":0.0,\"pictureTargetMs\":0.0,\"offsetMs\":-40}",
+   "kept": {
+    "mode": "asSoon",
+    "soundMs": null,
+    "pictureMs": 0.0,
+    "pictureTargetMs": 0.0,
+    "easeMs": 0.0,
+    "offsetMs": -40
+   }
+  },
+  {
+   "about": "unknown keys ignored, key order does not matter",
+   "json": "{\"offsetMs\":5,\"future\":{\"a\":1},\"mode\":\"easing\",\"soundMs\":100,\"easeMs\":2.5}",
+   "kept": {
+    "mode": "easing",
+    "soundMs": 100.0,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": 2.5,
+    "offsetMs": 5
+   }
+  },
+  {
+   "about": "mode is case-sensitive and must be one of the four",
+   "json": "{\"mode\":\"ATD\",\"soundMs\":100.0}",
+   "kept": {
+    "mode": null,
+    "soundMs": 100.0,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": 0.0,
+    "offsetMs": null
+   }
+  },
+  {
+   "about": "mode of the wrong type",
+   "json": "{\"mode\":3,\"soundMs\":100.0}",
+   "kept": {
+    "mode": null,
+    "soundMs": 100.0,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": 0.0,
+    "offsetMs": null
+   }
+  },
+  {
+   "about": "numbers as strings or booleans are not known",
+   "json": "{\"mode\":\"atD\",\"soundMs\":\"482.0\",\"pictureMs\":true,\"pictureTargetMs\":null,\"easeMs\":\"1\",\"offsetMs\":\"150\"}",
+   "kept": {
+    "mode": "atD",
+    "soundMs": null,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": null,
+    "offsetMs": null
+   }
+  },
+  {
+   "about": "negative or out-of-range delays are not known (0 to 60000 inclusive)",
+   "json": "{\"mode\":\"atD\",\"soundMs\":-1.0,\"pictureMs\":60000.1,\"pictureTargetMs\":60000.0}",
+   "kept": {
+    "mode": "atD",
+    "soundMs": null,
+    "pictureMs": null,
+    "pictureTargetMs": 60000.0,
+    "easeMs": 0.0,
+    "offsetMs": null
+   }
+  },
+  {
+   "about": "easeMs range is -60000 to 60000; offsetMs is an integer in -10000 to 10000, truncated toward zero",
+   "json": "{\"mode\":\"easing\",\"easeMs\":-60000.0,\"offsetMs\":-150.9}",
+   "kept": {
+    "mode": "easing",
+    "soundMs": null,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": -60000.0,
+    "offsetMs": -150
+   }
+  },
+  {
+   "about": "offsetMs out of range is not known; easeMs out of range is not known",
+   "json": "{\"mode\":\"down\",\"easeMs\":60000.5,\"offsetMs\":10001}",
+   "kept": {
+    "mode": "down",
+    "soundMs": null,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": null,
+    "offsetMs": null
+   }
+  },
+  {
+   "about": "empty object: nothing known, easeMs 0",
+   "json": "{}",
+   "kept": {
+    "mode": null,
+    "soundMs": null,
+    "pictureMs": null,
+    "pictureTargetMs": null,
+    "easeMs": 0.0,
+    "offsetMs": null
+   }
+  },
+  {
+   "about": "av is null: the same as no av",
+   "json": "null",
+   "kept": null
+  },
+  {
+   "about": "av is an array: the same as no av",
+   "json": "[1,2]",
+   "kept": null
+  },
+  {
+   "about": "av is a string: the same as no av",
+   "json": "\"atD\"",
+   "kept": null
+  },
+  {
+   "about": "av is a number: the same as no av",
+   "json": "7",
+   "kept": null
+  },
+  {
+   "about": "av is a boolean: the same as no av",
+   "json": "false",
+   "kept": null
+  }
+ ],
+ "target": [
+  {
+   "about": "grouped",
+   "json": "{\"pictureMs\":483,\"lipSync\":false}",
+   "kept": {
+    "pictureMs": 483,
+    "lipSync": false
+   }
+  },
+  {
+   "about": "alone and playing",
+   "json": "{\"pictureMs\":483,\"lipSync\":true}",
+   "kept": {
+    "pictureMs": 483,
+    "lipSync": true
+   }
+  },
+  {
+   "about": "nothing plays",
+   "json": "{\"pictureMs\":0,\"lipSync\":false}",
+   "kept": {
+    "pictureMs": 0,
+    "lipSync": false
+   }
+  },
+  {
+   "about": "pictureMs as a decimal is truncated toward zero",
+   "json": "{\"pictureMs\":482.9,\"lipSync\":true}",
+   "kept": {
+    "pictureMs": 482,
+    "lipSync": true
+   }
+  },
+  {
+   "about": "unknown keys ignored",
+   "json": "{\"lipSync\":true,\"pictureMs\":10,\"x\":[1]}",
+   "kept": {
+    "pictureMs": 10,
+    "lipSync": true
+   }
+  },
+  {
+   "about": "pictureMs missing",
+   "json": "{\"lipSync\":true}",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": true
+   }
+  },
+  {
+   "about": "lipSync missing",
+   "json": "{\"pictureMs\":10}",
+   "kept": {
+    "pictureMs": 10,
+    "lipSync": null
+   }
+  },
+  {
+   "about": "wrong types",
+   "json": "{\"pictureMs\":\"10\",\"lipSync\":1}",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": null
+   }
+  },
+  {
+   "about": "pictureMs out of range (0 to 60000)",
+   "json": "{\"pictureMs\":-5,\"lipSync\":false}",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": false
+   }
+  },
+  {
+   "about": "pictureMs above range",
+   "json": "{\"pictureMs\":60001,\"lipSync\":false}",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": false
+   }
+  },
+  {
+   "about": "target is null: the answer has no target (an older host); both not known",
+   "json": "null",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": null
+   }
+  },
+  {
+   "about": "target is an array: the answer has no target (an older host); both not known",
+   "json": "[1]",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": null
+   }
+  },
+  {
+   "about": "target is a string: the answer has no target (an older host); both not known",
+   "json": "\"x\"",
+   "kept": {
+    "pictureMs": null,
+    "lipSync": null
+   }
+  }
+ ],
+ "soloMove": [
+  {
+   "about": "plain",
+   "soundMs": 482.0,
+   "hostNowNs": "5000000000000",
+   "ratePct": 3.0,
+   "move": {
+    "fromMs": 482,
+    "toMs": 0,
+    "atHostNs": "5000000000000",
+    "ratePct": 3.0
+   }
+  },
+  {
+   "about": "soundMs rounds half up: 482.5 -> 483",
+   "soundMs": 482.5,
+   "hostNowNs": "5000000000000",
+   "ratePct": 3.0,
+   "move": {
+    "fromMs": 483,
+    "toMs": 0,
+    "atHostNs": "5000000000000",
+    "ratePct": 3.0
+   }
+  },
+  {
+   "about": "482.4 -> 482",
+   "soundMs": 482.4,
+   "hostNowNs": "5000000000000",
+   "ratePct": 3.0,
+   "move": {
+    "fromMs": 482,
+    "toMs": 0,
+    "atHostNs": "5000000000000",
+    "ratePct": 3.0
+   }
+  },
+  {
+   "about": "0.5 -> 1",
+   "soundMs": 0.5,
+   "hostNowNs": "7000000000001",
+   "ratePct": 2.0,
+   "move": {
+    "fromMs": 1,
+    "toMs": 0,
+    "atHostNs": "7000000000001",
+    "ratePct": 2.0
+   }
+  },
+  {
+   "about": "0.49 -> 0: from == to, no glide",
+   "soundMs": 0.49,
+   "hostNowNs": "7000000000001",
+   "ratePct": 2.0,
+   "move": {
+    "fromMs": 0,
+    "toMs": 0,
+    "atHostNs": "7000000000001",
+    "ratePct": 2.0
+   }
+  },
+  {
+   "about": "ratePct is the group's, passed through unchanged",
+   "soundMs": 120.0,
+   "hostNowNs": "9007199254740993",
+   "ratePct": 1.5,
+   "move": {
+    "fromMs": 120,
+    "toMs": 0,
+    "atHostNs": "9007199254740993",
+    "ratePct": 1.5
+   }
+  },
+  {
+   "about": "soundMs not known: no solo move, the host answers {0,0,0} as before",
+   "soundMs": null,
+   "hostNowNs": "5000000000000",
+   "ratePct": 3.0,
+   "move": null
+  }
+ ],
+ "resync": [
+  {
+   "about": "group mid-rise: the TV joins part way up",
+   "delayNowMs": 216.4948,
+   "groupMove": {
+    "fromMs": 0,
+    "toMs": 480,
+    "atHostNs": "1000000000000",
+    "ratePct": 3.0
+   },
+   "hostNowNs": "1007000000000",
+   "move": {
+    "fromMs": 216,
+    "toMs": 480,
+    "atHostNs": "1007000000000",
+    "ratePct": 3.0
+   }
+  },
+  {
+   "about": "half-up on delayNowMs: 212.5 -> 213 (hostNowNs chosen so the group's D there is 212.5 to 1e-7 ms)",
+   "delayNowMs": 212.5,
+   "groupMove": {
+    "fromMs": 0,
+    "toMs": 480,
+    "atHostNs": "1000000000000",
+    "ratePct": 3.0
+   },
+   "hostNowNs": "1006870833334",
+   "move": {
+    "fromMs": 213,
+    "toMs": 480,
+    "atHostNs": "1006870833334",
+    "ratePct": 3.0
+   }
+  },
+  {
+   "about": "group's glide is done: from equals to, no glide",
+   "delayNowMs": 480.0,
+   "groupMove": {
+    "fromMs": 0,
+    "toMs": 480,
+    "atHostNs": "1000000000000",
+    "ratePct": 3.0
+   },
+   "hostNowNs": "1100000000000",
+   "move": {
+    "fromMs": 480,
+    "toMs": 480,
+    "atHostNs": "1100000000000",
+    "ratePct": 3.0
+   }
+  },
+  {
+   "about": "group falling",
+   "delayNowMs": 381.9608,
+   "groupMove": {
+    "fromMs": 480,
+    "toMs": 200,
+    "atHostNs": "2000000000000",
+    "ratePct": 2.0
+   },
+   "hostNowNs": "2005000000000",
+   "move": {
+    "fromMs": 382,
+    "toMs": 200,
+    "atHostNs": "2005000000000",
+    "ratePct": 2.0
+   }
+  },
+  {
+   "about": "group never moved (from == to): its line is flat at D",
+   "delayNowMs": 160.0,
+   "groupMove": {
+    "fromMs": 160,
+    "toMs": 160,
+    "atHostNs": "0",
+    "ratePct": 3.0
+   },
+   "hostNowNs": "3000000000000",
+   "move": {
+    "fromMs": 160,
+    "toMs": 160,
+    "atHostNs": "3000000000000",
+    "ratePct": 3.0
+   }
+  }
+ ]
+}

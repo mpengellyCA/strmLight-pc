@@ -4,6 +4,7 @@
 #include "joingate.h"
 #include "latencystats.h"
 #include "mediaschedule.h"
+#include "pictureglide.h"
 #include "planfloor.h"
 #include "rebuildatd.h"
 #include "routeoffset.h"
@@ -62,6 +63,14 @@ qint64 steady(MediaSchedule& schedule, int from, int packets, qint64 late)
         schedule.arrived(ts, local + 50 * MS, local);
     }
     return local;
+}
+
+
+std::optional<PictureTarget> target(std::optional<int> pictureMs, std::optional<bool> lipSync)
+{
+    QByteArray json = "{\"pictureMs\":" + (pictureMs ? QByteArray::number(*pictureMs) : QByteArray("\"x\""))
+                      + ",\"lipSync\":" + (lipSync ? QByteArray(*lipSync ? "true" : "false") : QByteArray("null")) + "}";
+    return PictureTarget::fromJson(QJsonDocument::fromJson(json).object());
 }
 
 
@@ -335,6 +344,21 @@ private slots:
         QCOMPARE(SyncTunables::fromJson(m).joinTimeoutS, 600);
     }
 
+    void joinConcealMarginIsRead()
+    {
+        // The player's own (no host sends it yet): 0..200 ms, 30 by default.
+        QCOMPARE(SyncTunables::defaults().joinConcealMarginMs, 30);
+        QCOMPARE(SyncTunables::fromJson(QJsonObject()).joinConcealMarginMs, 30);
+        QJsonObject m{{"joinConcealMarginMs", 45.0}};
+        QCOMPARE(SyncTunables::fromJson(m).joinConcealMarginMs, 45);
+        m["joinConcealMarginMs"] = 900.0;
+        QCOMPARE(SyncTunables::fromJson(m).joinConcealMarginMs, 200);
+        m["joinConcealMarginMs"] = -1.0;
+        QCOMPARE(SyncTunables::fromJson(m).joinConcealMarginMs, 0);
+        m["joinConcealMarginMs"] = "late";
+        QCOMPARE(SyncTunables::fromJson(m).joinConcealMarginMs, 30);
+    }
+
     void theStreamTunablesDefaultAndClamp()
     {
         SyncTunables d = SyncTunables::defaults();
@@ -537,6 +561,339 @@ private slots:
         QVERIFY(GlidePlan::atFloor(none, move, later, floor));
         QVERIFY(GlidePlan::atFloor(none, move, move.endHostNs() + 1, floor));
         QCOMPARE(GlidePlan::delayNsFor(none, DelayMove::hold(0), T, 0), 0LL);
+    }
+
+    // --- GlidePlan: eases and the picture's target (Android 0.9.5-rc2..rc4) ---
+
+    void aloneThePictureWaitsForItsSound()
+    {
+        DelayMove alone(0, 0, 0, 3.0);
+        qint64 lip = 480 * MS;
+        GlidePlan asSoon(none, alone, 330 * MS, false);
+        QCOMPARE(GlidePlan::aloneDelayNs(&asSoon, lip), lip);
+        GlidePlan atD(none, DelayMove(0, 483, T, 3.0), 330 * MS, true);
+        QCOMPARE(GlidePlan::aloneDelayNs(&atD, lip), 0LL);
+        GlidePlan held(none, DelayMove::hold(300), -1, true);
+        QCOMPARE(GlidePlan::aloneDelayNs(&held, lip), 0LL);
+        QCOMPARE(GlidePlan::aloneDelayNs(nullptr, lip), 0LL);
+        GlidePlan unmeasured(none, alone, -1, false);
+        QCOMPARE(GlidePlan::aloneDelayNs(&unmeasured, 0), 0LL);
+        QCOMPARE(GlidePlan::aloneDelayNs(&unmeasured, -5 * MS), 0LL);
+    }
+
+    void noEaseFromFurtherThanTwoSecondsOff()
+    {
+        QVERIFY(!GlidePlan::easeOnto(2'600 * MS, 483 * MS, T, 20 * MS, 3.0));
+        QVERIFY(!GlidePlan::easeOnto(0, 2'100 * MS, T, 20 * MS, 3.0));
+        QCOMPARE(GlidePlan::easeOnto(1 * MS, 2'000 * MS, T, 20 * MS, 3.0)->fromMs(), -1999);
+    }
+
+    void aTvComingToDEasesOntoTheLine()
+    {
+        qint64 jump = 20 * MS;
+        // Heard at 300 ms, the line at 483 ms: 183 ms below it, slowed onto it.
+        std::optional<DelayMove> ease = GlidePlan::easeOnto(300 * MS, 483 * MS, T, jump, 3.0);
+        QVERIFY(ease);
+        QCOMPARE(ease->fromMs(), -183);
+        QCOMPARE(ease->toMs(), 0);
+        GlidePlan plan(none, DelayMove::hold(483), 250 * MS, true, ease);
+        QCOMPARE(plan.delayNs(T), 300 * MS);
+        NEAR("slowed", 0.97, plan.speed(T + MS), 1e-9);
+        qint64 end = ease->endHostNs();
+        NEAR("length", 5'917'000'000LL, end - T, 1'000'000);
+        QVERIFY(!plan.easedIn(end - 1));
+        QVERIFY(plan.easedIn(end));
+        QCOMPARE(plan.delayNs(end), 483 * MS);
+        QCOMPARE(plan.speed(end), 1.0);
+        NEAR("halfway", 391.5 * MS, plan.delayNs(T + (end - T) / 2), MS);
+        QVERIFY(!GlidePlan::easeOnto(470 * MS, 483 * MS, T, jump, 3.0));
+        std::optional<DelayMove> down = GlidePlan::easeOnto(600 * MS, 483 * MS, T, jump, 3.0);
+        QCOMPARE(down->fromMs(), 117);
+        NEAR("sped up", 1.03, GlidePlan(none, DelayMove::hold(483), -1, true, down).speed(T + MS), 1e-9);
+        GlidePlan noEase(none, DelayMove::hold(483), -1, true);
+        QVERIFY(noEase.easedIn(T));
+        QCOMPARE(noEase.easeNs(T), 0LL);
+    }
+
+    // --- Android 0.9.5-rc5: the start noise ---
+
+    void anEaseOntoDNeverStartsUnderWhatTheWriterCanPlay()
+    {
+        const qint64 ms = 1'000'000LL;
+        // The 11:25 rejoin on .105: heard 255 ms as soon as it can, its floor at D about 290 ms.
+        QCOMPARE(GlidePlan::easeStartNs(255 * ms, 10 * ms, 290 * ms), 290 * ms);
+        // Above the floor: where it is heard, plus what the stretch holds once it starts.
+        QCOMPARE(GlidePlan::easeStartNs(400 * ms, 10 * ms, 290 * ms), 410 * ms);
+        // No floor known: heard plus the hold; nothing heard: none.
+        QCOMPARE(GlidePlan::easeStartNs(255 * ms, 10 * ms, -1), 265 * ms);
+        QCOMPARE(GlidePlan::easeStartNs(-1, 10 * ms, 290 * ms), qint64(-1));
+        // A start (heard at its floor): within jumpNs, so still no ease.
+        QVERIFY(!GlidePlan::easeOnto(GlidePlan::easeStartNs(290 * ms, 10 * ms, 290 * ms), 290 * ms, T, 20 * ms, 3.0));
+    }
+
+    static qint64 whenLineAt(const DelayMove& move, qint64 ns)
+    {
+        qint64 t = T;
+        while (GlidePlan::lineNs(std::nullopt, move, t) < ns) {
+            t += 1'000'000LL;
+        }
+        return t;
+    }
+
+    void settlesWhileItSitsAtItsFloorUnderTheLine()
+    {
+        const qint64 ms = 1'000'000LL;
+        // A start: the line rises 0 -> 429 ms from T while this player's floor is 250 ms.
+        DelayMove start(0, 429, T, 3.0);
+        const qint64 floor = 250 * ms;
+        GlidePlan plan(std::nullopt, start, floor, true);
+        QVERIFY(plan.settling(T));
+        QVERIFY(plan.settling(T + 5'000 * ms)); // the line at about 150 ms, still under 250
+        QVERIFY(!plan.settling(start.endHostNs() + 1)); // on the line at 429 ms, well above its floor
+        // Just past its floor: settling until the line is kSettleAboveFloorNs over it.
+        QVERIFY(plan.settling(whenLineAt(start, 300 * ms)));
+        QVERIFY(!plan.settling(whenLineAt(start, 400 * ms)));
+        // A D that never gets that far over its floor keeps settling at D.
+        DelayMove high(0, 535, T, 3.0);
+        GlidePlan close(std::nullopt, high, 508 * ms, true);
+        QVERIFY(close.settling(high.endHostNs() + 1));
+        // Easing onto the line, above its floor: settling too (rc4).
+        GlidePlan easing(std::nullopt, start, floor, true, DelayMove(-40, 0, start.endHostNs(), 3.0));
+        QVERIFY(easing.settling(start.endHostNs() + 1));
+        // No floor known: never at it.
+        QVERIFY(!GlidePlan(std::nullopt, start, -1, true).settling(start.endHostNs() + 1));
+    }
+
+    void anEaseAndAGlideAddTheirSlopesWithinTheStretchsThreePercent()
+    {
+        DelayMove rise(150, 320, T, 3.0);
+        DelayMove ease(-100, 0, T, 3.0);
+        GlidePlan plan(none, rise, -1, true, ease);
+        // Both rising, the line at the full rate: the ease waits, so 0.97, never 0.94.
+        NEAR("both rising", 0.97, plan.speed(T + MS), 1e-12);
+        qint64 lineEnd = rise.endHostNs();
+        QCOMPARE(plan.easeNs(lineEnd - MS), -100 * MS);
+        QVERIFY(!plan.easedIn(lineEnd));
+        NEAR("then it runs", 0.97, plan.speed(lineEnd + MS), 1e-12);
+        qint64 easeLength = ease.endHostNs() - T;
+        QVERIFY(!plan.easedIn(lineEnd + easeLength - MS));
+        QVERIFY(plan.easedIn(lineEnd + easeLength + 1));
+        QCOMPARE(plan.delayNs(lineEnd + easeLength + 1), 320 * MS);
+        QCOMPARE(plan.speed(lineEnd + easeLength + 1), 1.0);
+        DelayMove fall(320, 150, T, 3.0);
+        NEAR("opposite", 1.0 / (1 / 1.03 + 1 / 0.97 - 1),
+             GlidePlan(none, fall, -1, true, DelayMove(-100, 0, T, 3.0)).speed(T + MS), 1e-12);
+        NEAR("both falling", 1.03, GlidePlan(none, fall, -1, true, DelayMove(100, 0, T, 3.0)).speed(T + MS), 1e-12);
+        DelayMove slowRise(150, 320, T, 2.0);
+        GlidePlan shared(none, slowRise, -1, true, ease);
+        NEAR("shared", 0.97, shared.speed(T + MS), 1e-12);
+        double share = (RISE - (1 / 0.98 - 1)) / RISE;
+        NEAR("share", -100 * MS + jround(share * RISE * 1'000'000'000.0), shared.easeNs(T + 1'000'000'000LL), 2);
+        QVERIFY(!GlidePlan(none, rise, -1, true).ease);
+    }
+
+    void aPlansDelayMovesAsItsSpeedSaysAndNeverPastThreePercent()
+    {
+        std::vector<GlidePlan> plans = {
+            GlidePlan(none, DelayMove(150, 320, T, 3.0), -1, true, DelayMove(-100, 0, T, 3.0)),
+            GlidePlan(none, DelayMove(320, 150, T, 3.0), -1, true, DelayMove(100, 0, T, 3.0)),
+            GlidePlan(none, DelayMove(150, 320, T, 2.0), -1, true, DelayMove(-60, 0, T, 3.0)),
+            GlidePlan(DelayMove(0, 200, T - 10'000'000'000LL, 3.0), DelayMove(200, 480, T + 3'000'000'000LL, 3.0),
+                      120 * MS, true, DelayMove(-90, 0, T, 3.0)),
+            GlidePlan(none, DelayMove(480, 0, T, 3.0), 300 * MS, true, DelayMove(50, 0, T, 3.0)),
+        };
+        qint64 step = 10 * MS;
+        for (const GlidePlan& plan : plans) {
+            for (qint64 t = T - 1'000'000'000LL; t < T + 30'000'000'000LL; t += step) {
+                double speed = plan.speed(t);
+                QVERIFY2(speed >= 0.97 - 1e-12 && speed <= 1.03 + 1e-12, qPrintable(QString::number(speed)));
+                qint64 moved = plan.delayNs(t + step) - plan.delayNs(t);
+                QVERIFY2(moved <= jround(RISE * step) + 2 && moved >= -jround(FALL * step) - 2,
+                         qPrintable(QString::number(moved)));
+            }
+        }
+    }
+
+    void anEaseRunsOnceTheLineSitsAtTheFloor()
+    {
+        DelayMove down(480, 0, T, 3.0);
+        DelayMove ease(50, 0, T, 3.0);
+        GlidePlan plan(none, down, 300 * MS, true, ease);
+        qint64 floorAt = T + jround(180 / FALL * MS);
+        QCOMPARE(plan.easeNs(floorAt - MS), 50 * MS);
+        qint64 easeLength = ease.endHostNs() - T;
+        QVERIFY(!plan.easedIn(floorAt + easeLength - 2 * MS));
+        QVERIFY(plan.easedIn(floorAt + easeLength + 2 * MS));
+        QCOMPARE(plan.delayNs(floorAt + easeLength + 2 * MS), 300 * MS);
+        NEAR("at the floor", 1.03, plan.speed(floorAt + MS), 1e-12);
+    }
+
+    void aTvSwitchedBackOnMidSoloGlideEasesOntoTheGroupNotJumps()
+    {
+        DelayMove solo(480, 0, T, 3.0);
+        GlidePlan followed(none, solo, 150 * MS, true);
+        qint64 t = T + 6'000'000'000LL;
+        qint64 heard = followed.delayNs(t);
+        NEAR("heard", 305.2 * MS, heard, 0.1 * MS);
+        DelayMove resync(480, 480, t, 3.0);
+        std::optional<DelayMove> ease = GlidePlan::easeAfter(&followed, none, resync, 150 * MS, t, 3.0);
+        QCOMPARE(ease->fromMs(), -175);
+        GlidePlan plan(none, resync, 150 * MS, true, ease);
+        NEAR("no jump", heard, plan.delayNs(t), MS / 2);
+        NEAR("slowed", 0.97, plan.speed(t + MS), 1e-12);
+        QVERIFY(plan.easedIn(ease->endHostNs()));
+        QCOMPARE(plan.delayNs(ease->endHostNs()), 480 * MS);
+        DelayMove group = DelayMove::hold(480);
+        std::optional<DelayMove> older = GlidePlan::easeAfter(&followed, none, group, 150 * MS, t, 3.0);
+        NEAR("older host", heard, GlidePlan(none, group, 150 * MS, true, older).delayNs(t), MS / 2);
+    }
+
+    void aTvLeavingWhileEasingKeepsItsEaseOnce()
+    {
+        DelayMove group = DelayMove::hold(480);
+        DelayMove ease(-330, 0, T, 3.0);
+        GlidePlan followed(none, group, 150 * MS, true, ease);
+        qint64 t = T + 3'000'000'000LL;
+        qint64 heard = followed.delayNs(t);
+        DelayMove solo(int(jround(heard / 1e6)), 0, t, 3.0);
+        std::optional<DelayMove> after = GlidePlan::easeAfter(&followed, none, solo, 150 * MS, t, 3.0);
+        QVERIFY(!after);
+        GlidePlan plan(none, solo, 150 * MS, true, after);
+        NEAR("no jump", heard, plan.delayNs(t), MS / 2);
+        NEAR("one slope", 1.03, plan.speed(t + MS), 1e-12);
+    }
+
+    void theSameLineKeepsItsEaseAndAContinuousNewMoveCarriesItOn()
+    {
+        DelayMove group = DelayMove::hold(483);
+        DelayMove ease(-183, 0, T, 3.0);
+        GlidePlan followed(none, group, 250 * MS, true, ease);
+        qint64 t = T + 2'000'000'000LL;
+        QVERIFY(GlidePlan::easeAfter(&followed, none, DelayMove::hold(483), 250 * MS, t, 3.0) == ease);
+        QVERIFY(!GlidePlan::easeAfter(nullptr, none, group, 250 * MS, t, 3.0));
+        DelayMove up(483, 600, T + 4'000'000'000LL, 3.0);
+        std::optional<DelayMove> carried = GlidePlan::easeAfter(&followed, group, up, 250 * MS, t, 3.0);
+        GlidePlan plan(group, up, 250 * MS, true, carried);
+        NEAR("now", followed.delayNs(t), plan.delayNs(t), MS / 2);
+        NEAR("later", followed.delayNs(t + 1'000'000'000LL), plan.delayNs(t + 1'000'000'000LL), MS);
+    }
+
+    void atDThePictureFollowsThePlanWhateverTheTarget()
+    {
+        GlidePlan atD(none, DelayMove::hold(483), 330 * MS, true);
+        qint64 line = atD.delayNs(T);
+        QCOMPARE(line, 483 * MS);
+        QCOMPARE(GlidePlan::pictureTargetNs(&atD, T, std::nullopt, 400 * MS, 0), line);
+        QCOMPARE(GlidePlan::pictureTargetNs(&atD, T, target(200, true), 400 * MS, 400 * MS), line);
+        QCOMPARE(GlidePlan::pictureTargetNs(&atD, T, target(0, false), 400 * MS, 0), line);
+        QCOMPARE(GlidePlan::pictureTargetNs(&atD, T, target(500, false), 0, 0), line);
+    }
+
+    void lipSyncTargetUsesTheTvsOwnSoundDelay()
+    {
+        GlidePlan alone(none, DelayMove::hold(0), 330 * MS, false);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(380, true), 410 * MS, 0), 410 * MS);
+        QCOMPARE(GlidePlan::pictureTargetNs(nullptr, T, target(380, true), 410 * MS, 0), 410 * MS);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(380, true), 0, 0), 380 * MS);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(380, true), -1, 0), 380 * MS);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(0, true), 0, 0), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(std::nullopt, true), 0, 0), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(std::nullopt, true), 410 * MS, 0), 410 * MS);
+    }
+
+    void noLipSyncTargetZeroOrUnknownShowsAsSoonAsItCan()
+    {
+        GlidePlan alone(none, DelayMove::hold(0), 330 * MS, false);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(0, false), 410 * MS, 410 * MS), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(std::nullopt, false), 410 * MS, 410 * MS), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, target(0, std::nullopt), 410 * MS, 410 * MS), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(nullptr, T, target(std::nullopt, std::nullopt), 410 * MS, 410 * MS), 0LL);
+    }
+
+    void groupedTargetNotYetAtDFollowsTheTvsOwnSound()
+    {
+        DelayMove up(0, 483, T, 3.0);
+        GlidePlan notYet(none, up, 330 * MS, false);
+        qint64 at = T + 2'000'000'000LL;
+        QCOMPARE(GlidePlan::pictureTargetNs(&notYet, at, target(483, false), 410 * MS, 0), 410 * MS);
+        QCOMPARE(GlidePlan::pictureTargetNs(&notYet, at, target(483, std::nullopt), 0, 0), 330 * MS);
+        GlidePlan unmeasured(none, DelayMove::hold(483), -1, false);
+        QCOMPARE(GlidePlan::pictureTargetNs(&unmeasured, at, target(483, false), 0, 0), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(nullptr, at, target(483, false), 0, 0), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(nullptr, at, target(483, false), 410 * MS, 0), 410 * MS);
+    }
+
+    void noTargetKeepsTheOlderHostsRules()
+    {
+        qint64 lip = 480 * MS;
+        GlidePlan alone(none, DelayMove::hold(0), 330 * MS, false);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, std::nullopt, 999 * MS, lip), lip);
+        QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, std::nullopt, 999 * MS, 0), 0LL);
+        QCOMPARE(GlidePlan::pictureTargetNs(nullptr, T, std::nullopt, 999 * MS, lip), 0LL);
+    }
+
+    // --- PictureGlide ---
+
+    void thePictureNeverJumpsToItsTarget()
+    {
+        const qint64 FRAME = 16'666'667LL;
+        PictureGlide g;
+        double rate = PictureGlide::rateFor(3.0);
+        NEAR("rate", 0.045, rate, 1e-12);
+        qint64 captured = 1'000'000'000LL;
+        QCOMPARE(g.delayNs(480 * MS, captured, rate), 0LL);
+        qint64 last = 0;
+        int frames = 0;
+        while (g.appliedNs() < 480 * MS) {
+            captured += FRAME;
+            qint64 d = g.delayNs(480 * MS, captured, rate);
+            QVERIFY(d - last <= jround(FRAME * rate));
+            QVERIFY(d >= last);
+            last = d;
+            frames++;
+        }
+        NEAR("frames", 640, frames, 2);
+        captured += FRAME;
+        QCOMPARE(g.delayNs(480 * MS, captured, rate), 480 * MS);
+    }
+
+    void lettingGoIsAGlideToo()
+    {
+        const qint64 FRAME = 16'666'667LL;
+        PictureGlide g;
+        double rate = PictureGlide::rateFor(3.0);
+        qint64 captured = 0;
+        g.delayNs(0, captured, rate);
+        for (int i = 0; i < 2000; i++) {
+            g.delayNs(300 * MS, captured += FRAME, rate);
+        }
+        QCOMPARE(g.appliedNs(), 300 * MS);
+        qint64 d = g.delayNs(0, captured += FRAME, rate);
+        QCOMPARE(d, 300 * MS - jround(FRAME * rate));
+        for (int i = 0; i < 2000; i++) {
+            d = g.delayNs(0, captured += FRAME, rate);
+        }
+        QCOMPARE(d, 0LL);
+    }
+
+    void aGapOrAStepBackDoesNotJumpIt()
+    {
+        const qint64 FRAME = 16'666'667LL;
+        PictureGlide g;
+        double rate = PictureGlide::rateFor(3.0);
+        g.delayNs(0, 0, rate);
+        QCOMPARE(g.delayNs(480 * MS, 10'000'000'000LL, rate), jround(PictureGlide::kMaxStepNs * rate));
+        qint64 d = g.appliedNs();
+        QCOMPARE(g.delayNs(480 * MS, 5'000'000'000LL, rate), d);
+        QVERIFY(g.delayNs(-5, 5'000'000'000LL + FRAME, rate) < d);
+    }
+
+    void itsRateIsTheSoundsWithAMargin()
+    {
+        NEAR("2 %", 0.03, PictureGlide::rateFor(2.0), 1e-12);
+        NEAR("clamped", 0.045, PictureGlide::rateFor(9.0), 1e-12);
+        NEAR("zero", 0.045, PictureGlide::rateFor(0.0), 1e-12);
+        NEAR("NaN", 0.045, PictureGlide::rateFor(std::nan("")), 1e-12);
     }
 
     void speedIsOneWhenHolding()

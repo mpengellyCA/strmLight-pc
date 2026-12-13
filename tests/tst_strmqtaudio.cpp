@@ -88,6 +88,16 @@ public:
         std::lock_guard<std::mutex> l(lock);
         events.push_back({"lost", captureHostNs, {}, frames, 0, 0, 0, 0});
     }
+
+    // The writer is settling onto D (as soon as it can, or easing onto the line).
+    std::atomic<bool> settles{false};
+    bool settling() override { return settles.load(); }
+
+    void joinDiscarded(qint64 captureHostNs, int frames) override
+    {
+        std::lock_guard<std::mutex> l(lock);
+        events.push_back({"joinDiscard", captureHostNs, {}, frames, 0, 0, 0, 0});
+    }
 };
 
 // A decoder that throws on its second block.
@@ -382,6 +392,7 @@ private slots:
             m_Sink.events.clear();
         }
         m_Sink.throws = false;
+        m_Sink.settles = false;
         m_Env = StrmQtAudio::Env::defaults();
         m_Env.localNs = [now] { return now->load(); };
         m_Env.hostClockId = [c = m_HostClockId]() -> std::optional<qint64> {
@@ -787,6 +798,118 @@ private slots:
         got = events();
         QCOMPARE(got[4].capture, capture(3));
         QCOMPARE(got[5].kind, QString("lost"));
+    }
+
+    // --- While the writer settles onto D (Android 0.9.5-rc4) ---
+
+    QStringList kinds()
+    {
+        QStringList out;
+        for (const Event& e : events()) {
+            out << e.kind;
+        }
+        return out;
+    }
+
+    // What the next hello says was lost, a second on: sent before that turn conceals anything.
+    double lostInNextHello()
+    {
+        while (m_Host->hello(0)) {
+        }
+        *m_Now += 1000 * kMs;
+        std::optional<FakeAudioHost::Got> h = m_Host->hello();
+        return h ? h->json.value("lost").toDouble(-1) : -1;
+    }
+
+    void whileSettlingABlockOnItsWayIsPlayedNotConcealed()
+    {
+        // Easing onto D, the delay published is about the sound's own arrival: 70 ms here, which
+        // at D conceals block 1 at its capture (70 - aheadMs 60 - concealGuardMs 10), before it
+        // could have come. Settling, not before it is as late as the blocks come (5 ms) and
+        // joinConcealMarginMs (30) more.
+        m_Sink.settles = true;
+        *m_Delay = 70 * kMs;
+        start();
+        HELLO(h);
+        *m_Now = capture(0) + 5 * kMs;
+        m_Host->sendBlock(0, capture(0), 0);
+        RECEIVED(2);
+        *m_Now = capture(2) + 5 * kMs;
+        m_Host->sendBlock(2, capture(2), 200);
+        RECEIVED(4);
+        *m_Now = capture(1) + 20 * kMs;
+        SETTLE();
+        QCOMPARE(blocks(), 1);
+        *m_Now = capture(1) + 25 * kMs;
+        m_Host->sendBlock(1, capture(1), 100);
+        AWAIT("three blocks", blocks() == 3);
+        QCOMPARE(kinds(), (QStringList{"block", "block", "block"}));
+        QCOMPARE(firstSamples(), (QList<int>{0, 100, 200}));
+        QCOMPARE(m_Audio->joinDiscards(), 0);
+        QCOMPARE(lostInNextHello(), 0.0);
+    }
+
+    void whileSettlingABlockThatNeverComesIsAJoinDiscardNotALoss()
+    {
+        m_Sink.settles = true;
+        *m_Delay = 70 * kMs;
+        start();
+        HELLO(h);
+        *m_Now = capture(0) + 5 * kMs;
+        m_Host->sendBlock(0, capture(0), 0);
+        RECEIVED(2);
+        *m_Now = capture(2) + 5 * kMs; // capture(1) + 15
+        m_Host->sendBlock(2, capture(2), 200);
+        RECEIVED(4);
+        // Asked for while a resend could still come before its floor (at D it had expired already).
+        *m_Now = capture(1) + 21 * kMs;
+        SETTLE();
+        {
+            NACK(n);
+            QCOMPARE(n.pairs[0], (QPair<quint32, quint16>(1, 0x7fff)));
+        }
+        *m_Now = capture(1) + 34 * kMs;
+        SETTLE();
+        QCOMPARE(blocks(), 1);
+        // At capture + 5 + 30: concealed, and counted as discarded while joining.
+        *m_Now = capture(1) + 35 * kMs;
+        AWAIT("the concealed block", blocks() == 3);
+        const std::vector<Event> got = events();
+        QCOMPARE(kinds(), (QStringList{"block", "block", "joinDiscard", "block"}));
+        QCOMPARE(got[1].capture, capture(1));
+        QCOMPARE(got[1].arrival, StrmQtAudio::kNoTime);
+        QCOMPARE(got[2].capture, capture(1));
+        QCOMPARE(got[2].frames, 480);
+        QCOMPARE(got[3].capture, capture(2));
+        QCOMPARE(m_Audio->joinDiscards(), 1);
+        QCOMPARE(lostInNextHello(), 0.0);
+    }
+
+    void atDAGapIsConcealedByItsDueAsBefore()
+    {
+        // Not settling: block 1 is concealed at capture + 80 - 60 - 10, as block 2 shows the gap,
+        // and when it comes after all it is too late to play.
+        *m_Delay = 80 * kMs;
+        start();
+        HELLO(h);
+        *m_Now = capture(0) + 5 * kMs;
+        m_Host->sendBlock(0, capture(0), 0);
+        RECEIVED(2);
+        *m_Now = capture(2) + 5 * kMs;
+        m_Host->sendBlock(2, capture(2), 200);
+        AWAIT("the concealed block", blocks() == 3);
+        QVERIFY(!m_Host->nack(20));
+        *m_Now = capture(1) + 18 * kMs;
+        m_Host->sendBlock(1, capture(1), 100);
+        *m_Now = capture(3) + 5 * kMs;
+        m_Host->sendBlock(3, capture(3), 300);
+        AWAIT("block 3", blocks() == 4);
+        const std::vector<Event> got = events();
+        QCOMPARE(kinds(), (QStringList{"block", "block", "lost", "block", "block"}));
+        QCOMPARE(got[2].capture, capture(1));
+        QCOMPARE(got[4].capture, capture(3));
+        QCOMPARE(m_Audio->joinDiscards(), 0);
+        QCOMPARE(lostInNextHello(), 1.0);
     }
 
     void aStallIsConcealedByItsDeadlineWithinOneTurn()
