@@ -3,11 +3,18 @@
 #include "glideplan.h"
 #include "playtogether.h"
 
+#include <cmath>
+
 namespace StrmQt {
 
 VideoHold::VideoHold(PlayTogether* together, HostClockFn hostClock)
     : m_Together(together), m_HostClock(std::move(hostClock)), m_Schedule(30, kMinFrames)
 {
+}
+
+VideoHold::~VideoHold()
+{
+    m_Together->setPictureAv(std::nan(""), std::nan(""));
 }
 
 qint64 VideoHold::arrived(uint32_t rtp90k, int frameNumber, qint64 receivedNs)
@@ -52,24 +59,31 @@ qint64 VideoHold::rtpNsNear(uint32_t rtp90k) const
     return MediaSchedule::videoNs(candidate);
 }
 
-std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs) const
+std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
 {
-    std::shared_ptr<const GlidePlan> plan = m_Together->plan();
-    if (!plan || !plan->scheduled) {
-        return std::nullopt;
-    }
     std::optional<ClockEstimate::Result> clock = m_HostClock();
     std::optional<qint64> base = m_Schedule.baseNs(nowNs);
     if (!clock || !base) {
         return std::nullopt;
     }
-    qint64 captured = *base + rtpNs;
-    if (plan->move.toMs() == 0 && !GlidePlan::underPrev(plan->prev, plan->move, captured) && plan->atFloor(captured)) {
-        // Down the line to the sound's floor: as soon as it can, as the sound.
-        return std::nullopt;
+    std::lock_guard<std::mutex> lock(m_Lock);
+    for (const auto& [rtp, due] : m_Dues) {
+        if (rtp == rtpNs) {
+            return due;
+        }
     }
-    // The same floored line as the sound.
-    return clock->localAt(captured + plan->delayNs(captured));
+    const qint64 captured = *base + rtpNs;
+    const qint64 target = GlidePlan::pictureTargetNs(m_Together->plan().get(), captured, m_Together->target(),
+                                                     m_Together->ownSoundNs(), m_Together->lipSyncNs());
+    m_LastTargetNs = target;
+    const qint64 delay
+            = m_Glide.delayNs(target, captured, PictureGlide::rateFor(m_Together->tunables().glideRatePct));
+    std::optional<qint64> due = delay > 0 ? std::optional<qint64>(clock->localAt(captured + delay)) : std::nullopt;
+    m_Dues.emplace_back(rtpNs, due);
+    if (m_Dues.size() > kDuesKept) {
+        m_Dues.pop_front();
+    }
+    return due;
 }
 
 bool VideoHold::waitsForBase(qint64 nowNs) const
@@ -83,13 +97,18 @@ bool VideoHold::waitsForBase(qint64 nowNs) const
 
 void VideoHold::report(qint64 nowNs)
 {
+    qint64 applied;
+    qint64 target;
     {
         std::lock_guard<std::mutex> lock(m_Lock);
         if (nowNs - m_ReportedAt < 1'000'000'000LL) {
             return;
         }
         m_ReportedAt = nowNs;
+        applied = m_Glide.appliedNs();
+        target = m_LastTargetNs;
     }
+    m_Together->setPictureAv(double(applied) / 1e6, double(target) / 1e6);
     if (m_Schedule.baseNs(nowNs) && m_Schedule.pastStart(nowNs)) {
         // Typical, not the latest: a picture that misses its time is shown a
         // little late. For the status only: the picture does not set D.

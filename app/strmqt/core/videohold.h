@@ -2,12 +2,14 @@
 
 #include "clockestimate.h"
 #include "mediaschedule.h"
+#include "pictureglide.h"
 
 #include <QtGlobal>
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <deque>
 #include <mutex>
 #include <optional>
 
@@ -48,6 +50,8 @@ public:
     // `together` gives the plan the sound plays by and takes the latency; it
     // must outlive this.
     VideoHold(PlayTogether* together, HostClockFn hostClock);
+    // Says nothing more of the picture (report v4 av).
+    ~VideoHold();
 
     // A frame's first packet arrived at receivedNs (0: unknown), stamped
     // rtp90k by the host: its RTP time in ns, unwrapped. Each frame number is
@@ -57,8 +61,13 @@ public:
     // frame's 32-bit timestamp.
     qint64 rtpNsNear(uint32_t rtp90k) const;
     // When to show what the host stamped rtpNs, on this clock; empty for as
-    // soon as it can.
-    std::optional<qint64> dueNs(qint64 rtpNs, qint64 nowNs) const;
+    // soon as it can. Where the picture should be (GlidePlan::pictureTargetNs:
+    // at D the sound's line and its ease; else as the host's target says, or
+    // alone the sound's own delay while something plays), gone to gradually
+    // (PictureGlide): a change of where is seconds of frame pacing, never a
+    // jump. Worked out once per frame (the glide steps by frame), so asking
+    // again for one of the last few gives the same.
+    std::optional<qint64> dueNs(qint64 rtpNs, qint64 nowNs);
     // When a frame due at dueNs goes to the decoder.
     static qint64 releaseAtNs(qint64 dueNs) { return dueNs - kLeadNs; }
     // The sound plays at D but the picture's base is not known yet: a frame
@@ -71,6 +80,12 @@ private:
     PlayTogether* m_Together;
     HostClockFn m_HostClock;
     MediaSchedule m_Schedule;
+    // The picture's delay, eased toward its target; the target last worked
+    // out; the last frames' dues (rtpNs, due). Under m_Lock.
+    PictureGlide m_Glide;
+    qint64 m_LastTargetNs = 0;
+    std::deque<std::pair<qint64, std::optional<qint64>>> m_Dues;
+    static constexpr size_t kDuesKept = 16;
 
     mutable std::mutex m_Lock;
     qint64 m_LastRtp = -1;

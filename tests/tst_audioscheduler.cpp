@@ -992,29 +992,117 @@ private slots:
         };
     }
 
-    void aFrameIsDueAtCapturePlusD()
+    // 60 fps from a 90 kHz clock that began 2 s before the host's base, each
+    // frame 3 ms on its way, every 7th 4 ms more: arrived, then each asked
+    // for in turn, as the queue does. Returns {captured, due} per frame.
+    std::vector<std::pair<qint64, std::optional<qint64>>> pictureFrames(VideoHold& hold, int count)
     {
-        answer(answerFor(300, 300, 0));
-        runUntil(kEased + 8 * S);
-        QVERIFY(m_Together->plan() && m_Together->plan()->scheduled);
-        VideoHold hold(m_Together.get(), fakeClock());
-        // 60 fps from a 90 kHz clock that began 2 s before the host's base:
-        // each frame 3 ms on its way, every 7th 4 ms more.
         const qint64 videoBase = kBaseHost - 2 * S;
         qint64 now = 0;
         std::vector<std::pair<qint64, qint64>> frames; // rtpNs, captured on the host
-        for (int n = 0; n < 240; n++) {
+        for (int n = 0; n < count; n++) {
             uint32_t rtp = uint32_t(qint64(n) * 1500);
             qint64 captured = videoBase + qint64(n) * 1500 * S / 90'000;
             now = captured - H + 3 * MS + (n % 7 == 3 ? 4 * MS : 0);
             frames.push_back({hold.arrived(rtp, n, now), captured});
         }
+        std::vector<std::pair<qint64, std::optional<qint64>>> dues;
         for (auto [rtpNs, captured] : frames) {
-            std::optional<qint64> due = hold.dueNs(rtpNs, now);
+            dues.push_back({captured, hold.dueNs(rtpNs, now)});
+        }
+        return dues;
+    }
+
+    // The most the picture's delay moves from one frame to the next (ns;
+    // a frame shown as soon as it can is at 0).
+    qint64 largestPictureStep(const std::vector<std::pair<qint64, std::optional<qint64>>>& dues)
+    {
+        qint64 largest = 0;
+        std::optional<qint64> before;
+        for (auto [captured, due] : dues) {
+            const qint64 delay = due ? *due - (captured + 3 * MS - H) : 0;
+            if (before) {
+                largest = std::max(largest, std::abs(delay - *before));
+            }
+            before = delay;
+        }
+        return largest;
+    }
+
+    void thePictureGlidesOntoCapturePlusD()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Together->plan() && m_Together->plan()->scheduled);
+        VideoHold hold(m_Together.get(), fakeClock());
+        // 15 s of frames: from as soon as it can onto D at 4.5 % (the sound's
+        // 3 % with PictureGlide's margin), some 7 s, never a jump.
+        auto dues = pictureFrames(hold, 900);
+        QVERIFY(!dues.front().second);
+        const qint64 most = std::llround(1500.0 * S / 90'000 * 0.045) + 10'000;
+        QVERIFY2(largestPictureStep(dues) <= most, qPrintable(QString::number(largestPictureStep(dues))));
+        for (size_t n = 600; n < dues.size(); n++) {
+            auto [captured, due] = dues[n];
             QVERIFY(due);
             // Its capture (and the fastest delivery, as the sound's) plus D, on this clock.
             NEAR(*due, captured + 3 * MS + 300 * MS - H, 1000);
         }
+    }
+
+    void aloneThePictureGlidesOntoItsSoundsDelayWhileSomethingPlays()
+    {
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        const qint64 lip = m_Together->lipSyncNs();
+        QVERIFY(lip > 0);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 300);
+        QVERIFY(!dues.front().second);
+        for (size_t n = 200; n < dues.size(); n++) {
+            auto [captured, due] = dues[n];
+            QVERIFY(due);
+            NEAR(*due, captured + 3 * MS + lip - H, 1000);
+        }
+        // Said in the report: where the picture is and where it is going.
+        hold.report(5 * S);
+        const QJsonObject av = QJsonDocument::fromJson(m_Together->reportJson()).object().value("av").toObject();
+        QCOMPARE(av.value("pictureTargetMs").toDouble(-1), double(std::llround(lip / 1e5)) / 10);
+        QCOMPARE(av.value("pictureMs").toDouble(-1), double(std::llround(lip / 1e5)) / 10);
+    }
+
+    void askedAgainForAFrameThePictureDoesNotMoveOn()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 120);
+        // The queue asks for its front frame many times, the renderer again
+        // once decoded: the same answer, and the glide stepped once.
+        const qint64 rtp = MediaSchedule::videoNs(119 * 1500);
+        const qint64 now = kBaseHost - 2 * S + 2 * S - H;
+        QCOMPARE(hold.dueNs(rtp, now), dues.back().second);
+        QCOMPARE(hold.dueNs(rtp, now), dues.back().second);
+        QCOMPARE(hold.dueNs(MediaSchedule::videoNs(118 * 1500), now), dues[118].second);
+        // The next frame moves on by one frame's step only.
+        auto next = hold.dueNs(MediaSchedule::videoNs(120 * 1500), now);
+        QVERIFY(next && dues.back().second);
+        const qint64 frameNs = 1500 * S / 90'000;
+        QVERIFY2(std::abs(*next - *dues.back().second - frameNs) <= std::llround(frameNs * 0.045) + 10'000,
+                 qPrintable(QString::number(*next - *dues.back().second)));
+    }
+
+    void aPictureGoneSaysNothingOfItself()
+    {
+        answer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        runUntil(4 * S);
+        {
+            VideoHold hold(m_Together.get(), fakeClock());
+            pictureFrames(hold, 30);
+            hold.report(5 * S);
+            QVERIFY(m_Together->reportJson().contains("\"pictureMs\""));
+        }
+        QVERIFY(!m_Together->reportJson().contains("\"pictureMs\""));
+        QVERIFY(!m_Together->reportJson().contains("\"pictureTargetMs\""));
     }
 
     void withNoPlanFramesGoAtOnce()
@@ -1042,8 +1130,11 @@ private slots:
             hold.arrived(uint32_t(n * 1500), n, now);
         }
         // 15 frames, a quarter second at 60 fps: before the sound is at D.
+        // The first frame timed starts the picture's glide (at 0, as soon as
+        // it can); the next is held a little.
         QCOMPARE(VideoHold::kMinFrames, 15);
-        QVERIFY(hold.dueNs(MediaSchedule::videoNs(0), now));
+        QVERIFY(!hold.dueNs(MediaSchedule::videoNs(0), now));
+        QVERIFY(hold.dueNs(MediaSchedule::videoNs(1500), now));
     }
 
     void withTheSoundAtDAFrameIsHeldUntilThePictureHasItsBase()
