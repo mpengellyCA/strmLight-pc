@@ -1,5 +1,6 @@
 #include "capturehelpers.h"
 #include "delaymove.h"
+#include "modeplayhead.h"
 #include "glideplan.h"
 #include "joingate.h"
 #include "latencystats.h"
@@ -830,6 +831,245 @@ private slots:
         QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, std::nullopt, 999 * MS, lip), lip);
         QCOMPARE(GlidePlan::pictureTargetNs(&alone, T, std::nullopt, 999 * MS, 0), 0LL);
         QCOMPARE(GlidePlan::pictureTargetNs(nullptr, T, std::nullopt, 999 * MS, lip), 0LL);
+    }
+
+    // --- ModeSwitch, ModePlayhead (Android 0.9.5-rc6) ---
+
+    void modeInstantFollowsTheMark()
+    {
+        ModeSwitch prev{true, 0, false};
+        ModeSwitch mode{false, 1000, false};
+        QVERIFY(!ModeSwitch::instantAt(prev, mode, 999));
+        QVERIFY(ModeSwitch::instantAt(prev, mode, 1000));
+        QVERIFY(ModeSwitch::instantAt(prev, mode, 5000));
+        // Back to synced: instant before the mark, synced from it.
+        ModeSwitch back{true, 2000, true};
+        QVERIFY(ModeSwitch::instantAt(mode, back, 1999));
+        QVERIFY(!ModeSwitch::instantAt(mode, back, 2000));
+    }
+
+    void noModeIsSynced()
+    {
+        QVERIFY(!ModeSwitch::instantAt(std::nullopt, std::nullopt, 1000));
+        QVERIFY(!ModeSwitch::instantAt(ModeSwitch{false, 0, false}, std::nullopt, 1000));
+        // No prev before the mark is synced.
+        QVERIFY(!ModeSwitch::instantAt(std::nullopt, ModeSwitch{false, 1000, false}, 999));
+    }
+
+    void aMalformedModeIsNone()
+    {
+        QVERIFY(!ModeSwitch::fromJson(QJsonObject()));
+        QVERIFY(!ModeSwitch::fromJson(QJsonObject{{"synced", "yes"}, {"atHostNs", 5.0}}));
+        QVERIFY(!ModeSwitch::fromJson(QJsonObject{{"synced", true}, {"atHostNs", "x"}}));
+        QVERIFY(!ModeSwitch::fromJson(QJsonObject{{"synced", true}, {"atHostNs", 5.5}}));
+        QVERIFY(!ModeSwitch::fromJson(QJsonObject{{"synced", true}, {"atHostNs", 9007199254740992.0}}));
+        QVERIFY(!ModeSwitch::fromJson(QJsonObject{{"synced", true}}));
+        auto ok = ModeSwitch::fromJson(QJsonObject{{"synced", true}, {"atHostNs", " 123 "}});
+        QVERIFY(ok);
+        QCOMPARE(ok->atHostNs, qint64(123));
+        QVERIFY(ok->synced);
+        QVERIFY(!ok->jump);
+        // The host's nanoseconds as a string: past 2^53, exactly.
+        auto big = ModeSwitch::fromJson(QJsonObject{{"synced", false}, {"atHostNs", "9007199254740993"}});
+        QVERIFY(big);
+        QCOMPARE(big->atHostNs, qint64(9007199254740993LL));
+    }
+
+    void aModesJumpIsParsedAndPairsAreReadWhole()
+    {
+        QVERIFY(ModeSwitch::fromJson(QJsonObject{{"synced", true}, {"atHostNs", 10.0}, {"jump", true}})->jump);
+        ModeSwitch::Pair pair{ModeSwitch{true, 0, false}, ModeSwitch{false, 1000, false}};
+        QVERIFY(!ModeSwitch::instantAt(std::optional<ModeSwitch::Pair>(pair), 999));
+        QVERIFY(ModeSwitch::instantAt(std::optional<ModeSwitch::Pair>(pair), 1000));
+        QVERIFY(!ModeSwitch::instantAt(std::optional<ModeSwitch::Pair>(), 1000));
+    }
+
+    void withNoModeThePlayheadStays()
+    {
+        for (bool atD : {false, true}) {
+            for (bool instant : {false, true}) {
+                for (bool jump : {false, true}) {
+                    QCOMPARE(ModePlayhead::next(false, atD, instant, jump), ModePlayhead::Action::Stay);
+                }
+            }
+        }
+    }
+
+    void atDAnInstantHeadCuts()
+    {
+        QCOMPARE(ModePlayhead::next(true, true, true, false), ModePlayhead::Action::CutToInstant);
+        QCOMPARE(ModePlayhead::next(true, true, true, true), ModePlayhead::Action::CutToInstant);
+    }
+
+    void asSoonASyncedHeadJumpsOrEasesOntoD()
+    {
+        QCOMPARE(ModePlayhead::next(true, false, false, true), ModePlayhead::Action::JumpOntoD);
+        QCOMPARE(ModePlayhead::next(true, false, false, false), ModePlayhead::Action::EaseOntoD);
+    }
+
+    void whereTheHeadAlreadyIsItStays()
+    {
+        QCOMPARE(ModePlayhead::next(true, true, false, true), ModePlayhead::Action::Stay);
+        QCOMPARE(ModePlayhead::next(true, true, false, false), ModePlayhead::Action::Stay);
+        QCOMPARE(ModePlayhead::next(true, false, true, true), ModePlayhead::Action::Stay);
+        QCOMPARE(ModePlayhead::next(true, false, true, false), ModePlayhead::Action::Stay);
+    }
+
+    void theJumpIsTheSwitchThatHoldsAtTheBlock()
+    {
+        ModeSwitch instant{false, 1000, true};
+        ModeSwitch synced{true, 2000, true};
+        std::optional<ModeSwitch::Pair> pair = ModeSwitch::Pair{instant, synced};
+        QVERIFY(ModePlayhead::jumpAt(pair, 2000));
+        QVERIFY(ModePlayhead::jumpAt(pair, 1999));
+        std::optional<ModeSwitch::Pair> eased = ModeSwitch::Pair{instant, ModeSwitch{true, 2000, false}};
+        QVERIFY(!ModePlayhead::jumpAt(eased, 2000));
+        QVERIFY(ModePlayhead::jumpAt(eased, 1999));
+        // No prev before the mark, no mode at all: no jump.
+        QVERIFY(!ModePlayhead::jumpAt(ModeSwitch::Pair{std::nullopt, synced}, 1999));
+        QVERIFY(!ModePlayhead::jumpAt(std::nullopt, 2000));
+    }
+
+    void atDTheNewestBlockDecidesElseTheHead()
+    {
+        QCOMPARE(ModePlayhead::decisionNs(true, 100, 900), qint64(900));
+        QCOMPARE(ModePlayhead::decisionNs(false, 100, 900), qint64(100));
+        // Nothing queued as soon as it can: the newest that came.
+        QCOMPARE(ModePlayhead::decisionNs(false, ModeSwitch::kNone, 900), qint64(900));
+        QCOMPARE(ModePlayhead::decisionNs(true, ModeSwitch::kNone, ModeSwitch::kNone), ModeSwitch::kNone);
+    }
+
+    void theCutGoesToTheInstantSwitchsMark()
+    {
+        ModeSwitch synced{true, 500, true};
+        ModeSwitch instant{false, 1000, false};
+        QCOMPARE(ModePlayhead::cutMarkNs(ModeSwitch::Pair{synced, instant}, 1200), qint64(1000));
+        // Back to synced at 2000, read before it: prev's mark.
+        QCOMPARE(ModePlayhead::cutMarkNs(ModeSwitch::Pair{instant, ModeSwitch{true, 2000, true}}, 1500), qint64(1000));
+        QCOMPARE(ModePlayhead::cutMarkNs(ModeSwitch::Pair{std::nullopt, instant}, 900), ModeSwitch::kNone);
+        QCOMPARE(ModePlayhead::cutMarkNs(std::nullopt, 900), ModeSwitch::kNone);
+    }
+
+    void onlyASwitchFromInstantJumps()
+    {
+        // As soon as it can on a synced head with no instant play before it: an ease.
+        bool from = ModePlayhead::fromInstant(true, false, false, true, false);
+        ModePlayhead::Action a = ModePlayhead::next(true, false, false, true);
+        QVERIFY(!ModePlayhead::jumpEntry(a, from));
+        // After instant turns, the synced head's jump goes onto D at once.
+        from = ModePlayhead::fromInstant(true, false, true, false, false);
+        from = ModePlayhead::fromInstant(true, from, true, false, false);
+        QVERIFY(from);
+        QVERIFY(ModePlayhead::jumpEntry(a, from));
+        // Kept while it waits to come onto D, cleared once there.
+        from = ModePlayhead::fromInstant(true, from, false, true, false);
+        QVERIFY(from);
+        QVERIFY(!ModePlayhead::fromInstant(true, from, false, true, true));
+        // Heard synced as soon as it can with no D wanted, or the modes cleared: no jump later.
+        QVERIFY(!ModePlayhead::fromInstant(true, true, false, false, false));
+        QVERIFY(!ModePlayhead::fromInstant(false, true, true, true, false));
+        // An ease never jumps.
+        QVERIFY(!ModePlayhead::jumpEntry(ModePlayhead::Action::EaseOntoD, true));
+    }
+
+    // --- PictureGlide under the host's modes (Android 0.9.5-rc6) ---
+
+    void pictureSetJumpsAtOnce()
+    {
+        const qint64 FRAME = 16'666'667LL;
+        PictureGlide g;
+        double rate = PictureGlide::rateFor(3.0);
+        qint64 captured = 0;
+        g.delayNs(0, captured, rate);
+        g.delayNs(480 * MS, captured += FRAME, rate);
+        // Onto D at once: the next frame is there, not a glide's step from it.
+        g.set(480 * MS);
+        QCOMPARE(g.appliedNs(), 480 * MS);
+        QCOMPARE(g.delayNs(480 * MS, captured += 10 * FRAME, rate), 480 * MS);
+        // From there it glides again as before.
+        QCOMPARE(g.delayNs(0, captured += FRAME, rate), 480 * MS - jround(FRAME * rate));
+        // To instant: 0 at once; never below.
+        g.set(0);
+        QCOMPARE(g.delayNs(0, captured += FRAME, rate), qint64(0));
+        // The frame after a set counts no capture time before it: it starts there, not a step on.
+        g.set(0);
+        QCOMPARE(g.delayNs(480 * MS, captured += 3 * FRAME, rate), qint64(0));
+        g.set(-5);
+        QCOMPARE(g.appliedNs(), qint64(0));
+    }
+
+    void withNoModeEveryFrameGlidesAsToday()
+    {
+        QCOMPARE(PictureGlide::step(std::nullopt, 0, false), PictureGlide::Step::Glide);
+        QCOMPARE(PictureGlide::step(std::nullopt, 0, true), PictureGlide::Step::Glide);
+        QVERIFY(!PictureGlide::shownInstant(std::nullopt, PictureGlide::Step::Glide));
+        QVERIFY(!PictureGlide::releaseQueued(std::nullopt, 0, 1000 * MS));
+        QCOMPARE(PictureGlide::jumpTargetNs(nullptr, 0, 7), qint64(7));
+    }
+
+    void aFrameFollowsTheSwitchAtItsCaptureTime()
+    {
+        const auto instantThenSynced = [](bool jump) {
+            return std::optional<ModeSwitch::Pair>(
+                    ModeSwitch::Pair{ModeSwitch{false, 100 * MS, false}, ModeSwitch{true, 1000 * MS, jump}});
+        };
+        auto jump = instantThenSynced(true);
+        QCOMPARE(PictureGlide::step(jump, 999 * MS, false), PictureGlide::Step::Instant);
+        QVERIFY(PictureGlide::shownInstant(jump, PictureGlide::Step::Instant));
+        // Synced after instant frames, the switch saying jump: onto D at once.
+        QCOMPARE(PictureGlide::step(jump, 1000 * MS, true), PictureGlide::Step::Jump);
+        QVERIFY(!PictureGlide::shownInstant(jump, PictureGlide::Step::Jump));
+        // No instant frame shown since the last synced one (a join, a frame after the jump): a glide.
+        QCOMPARE(PictureGlide::step(jump, 1000 * MS, false), PictureGlide::Step::Glide);
+        // A switch that says ease: a glide.
+        QCOMPARE(PictureGlide::step(instantThenSynced(false), 1000 * MS, true), PictureGlide::Step::Glide);
+    }
+
+    void aSwitchToInstantReleasesTheQueuedFrames()
+    {
+        std::optional<ModeSwitch::Pair> toInstant
+                = ModeSwitch::Pair{ModeSwitch{true, 100 * MS, false}, ModeSwitch{false, 1000 * MS, false}};
+        QVERIFY(PictureGlide::releaseQueued(toInstant, 900 * MS, 1000 * MS));
+        QVERIFY(!PictureGlide::releaseQueued(toInstant, 800 * MS, 900 * MS));
+        // The head instant already (due at once on its own), or a switch to synced: nothing to release.
+        QVERIFY(!PictureGlide::releaseQueued(toInstant, 1000 * MS, 1100 * MS));
+        std::optional<ModeSwitch::Pair> toSynced
+                = ModeSwitch::Pair{ModeSwitch{false, 100 * MS, false}, ModeSwitch{true, 1000 * MS, true}};
+        QVERIFY(!PictureGlide::releaseQueued(toSynced, 900 * MS, 1000 * MS));
+    }
+
+    void aPictureJumpGoesWhereTheSoundGoes()
+    {
+        DelayMove line(400, 400, 0, 3.0);
+        // The sound at D: the plan's own target, its ease in it.
+        GlidePlan atD(std::nullopt, line, 50 * MS, true, DelayMove(-100, 0, 0, 3.0));
+        QCOMPARE(PictureGlide::jumpTargetNs(&atD, 1000 * MS, 7), atD.delayNs(1000 * MS));
+        // Not at D yet: the floored line it jumps onto, not the as-soon target.
+        GlidePlan asSoon(std::nullopt, line, 50 * MS, false);
+        QCOMPARE(PictureGlide::jumpTargetNs(&asSoon, 1000 * MS, 7), 400 * MS);
+        GlidePlan floored(std::nullopt, line, 500 * MS, false);
+        QCOMPARE(PictureGlide::jumpTargetNs(&floored, 1000 * MS, 7), 500 * MS);
+        // The sound's own ease is not where it jumps to: onto the line.
+        GlidePlan easing(std::nullopt, line, 50 * MS, false, DelayMove(-100, 0, 0, 3.0));
+        QCOMPARE(PictureGlide::jumpTargetNs(&easing, 1000 * MS, 7), 400 * MS);
+    }
+
+    void noPictureJumpWhenTheSoundCannotFollow()
+    {
+        DelayMove line(400, 400, 0, 3.0);
+        GlidePlan atD(std::nullopt, line, 50 * MS, true);
+        GlidePlan asSoon(std::nullopt, line, 50 * MS, false);
+        // The sound on D's path, at D or about to jump onto it: the picture jumps with it.
+        QVERIFY(PictureGlide::canJump(&atD, false));
+        QVERIFY(PictureGlide::canJump(&asSoon, false));
+        // No plan, a floor not measured (an untimed sound), or the sound passing through on
+        // an output of its own: the picture glides.
+        GlidePlan untimed(std::nullopt, line, -1, false);
+        GlidePlan untimedAtD(std::nullopt, line, -1, true);
+        QVERIFY(!PictureGlide::canJump(nullptr, false));
+        QVERIFY(!PictureGlide::canJump(&untimed, false));
+        QVERIFY(!PictureGlide::canJump(&untimedAtD, false));
+        QVERIFY(!PictureGlide::canJump(&atD, true));
     }
 
     // --- PictureGlide ---
