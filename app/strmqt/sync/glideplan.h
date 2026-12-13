@@ -2,7 +2,10 @@
 
 #include "delaymove.h"
 
+#include <QJsonValue>
+
 #include <optional>
+#include <vector>
 
 namespace StrmQt {
 
@@ -24,12 +27,40 @@ namespace StrmQt {
 // taken effect, and computes it from the line there, so the line is
 // continuous and so is every player's D.
 //
+// The `target` of the host's sync answer (report v4): what the picture should
+// follow. Each part is empty when not known.
+struct PictureTarget
+{
+    std::optional<int> pictureMs;
+    std::optional<bool> lipSync;
+
+    // Tolerant: pictureMs a JSON number 0..60000 (truncated toward zero),
+    // lipSync a bool, each on its own; not an object: no target (an older
+    // host).
+    static std::optional<PictureTarget> fromJson(const QJsonValue& json);
+};
+
 // An instance is the plan one audio writer follows, published for the
 // picture so it follows the same D(t).
 class GlidePlan
 {
 public:
-    GlidePlan(std::optional<DelayMove> prev, const DelayMove& move, qint64 asSoonNs, bool scheduled);
+    GlidePlan(std::optional<DelayMove> prev, const DelayMove& move, qint64 asSoonNs, bool scheduled,
+              std::optional<DelayMove> ease = std::nullopt);
+
+    // The steepest D may move over capture time (k = 1/s - 1) while it rises
+    // (s = 0.97) and while it falls (s = 1.03, the magnitude): the
+    // time-stretch plays no further, so the line and the ease together never
+    // ask for more.
+    static const double kMaxRiseSlope;
+    static const double kMaxFallSlope;
+    // A re-based ease that rounds to under a ms is none: the writer's nudges
+    // close that.
+    static constexpr qint64 kRebaseNs = 500'000LL;
+    // An ease never starts further off the line than this: so far off, the
+    // sound is not continuous anyway, and the writer's jump puts it on the
+    // line.
+    static constexpr qint64 kMaxEaseNs = 2'000'000'000LL;
 
     std::optional<DelayMove> prev;
     DelayMove move;
@@ -38,10 +69,77 @@ public:
     qint64 asSoonNs;
     // Whether the writer plays at D (true) or as soon as it can.
     bool scheduled;
+    // This player's own way onto the line, or none: a move of what it is off
+    // the line (ms, toMs 0), from where its sound was heard when it came to
+    // play at D or the line under it changed (easeAfter), glided away at the
+    // glide rate so the sound and the picture slide into step rather than
+    // jump. It waits while the line glides the same way, so the two together
+    // stay within the stretch's 3 %.
+    std::optional<DelayMove> ease;
 
+    // The floored line, and this player's ease onto it.
     qint64 delayNs(qint64 packetHostNs) const;
+    // Content speed: the line's and the ease's together,
+    // s = 1 / (1 + k_line + k_ease), within 0.97..1.03.
     double speed(qint64 packetHostNs) const;
     bool atFloor(qint64 packetHostNs) const;
+    // What the ease still keeps the player off the line (ns, either side) at
+    // packetHostNs; 0 with none.
+    qint64 easeNs(qint64 packetHostNs) const;
+    // Whether the ease has brought the player onto the line by packetHostNs
+    // (true with none).
+    bool easedIn(qint64 packetHostNs) const;
+    // The ease's own clock at packetHostNs: its atHostNs plus the capture
+    // time since then that it was let run. It runs at its own pace except
+    // while the line glides the same way, when it takes only what the stretch
+    // has left (easeShare). A pure function of the plan, so the sound and the
+    // picture agree on it for any capture time.
+    qint64 easeClockNs(qint64 packetHostNs) const;
+
+    // The share (0..1) of its own pace an ease of slope kEase may go at while
+    // the line slopes kLine: all of it when the line holds or goes the other
+    // way, else only what keeps |k_line + k_ease| within the stretch's 3 %.
+    static double easeShare(double kLine, double kEase);
+    // The ease that starts a player heard fromNs behind capture on a line
+    // (floored) at lineNs, at packetHostNs: none within jumpNs (the nudges
+    // close it), nor from further off than kMaxEaseNs.
+    static std::optional<DelayMove> easeOnto(qint64 fromNs, qint64 lineNs, qint64 packetHostNs, qint64 jumpNs,
+                                             double ratePct);
+    // The ease a player at D follows at packetHostNs when the line under it
+    // may have changed. followed: the plan it played its last packet by (none:
+    // not following a line at D, so no ease: coming to D eases on its own
+    // way). The same moves: its ease as it is. Another pair (a TV switched
+    // back on, the host's solo or re-sync move, its own glide down replaced,
+    // a new group move): from where it is heard now on the old plan, its old
+    // ease in that, onto the new line; the old ease is dropped, the new one
+    // holds it, so it is never counted twice and a change of line is never a
+    // jump.
+    static std::optional<DelayMove> easeAfter(const GlidePlan* followed, const std::optional<DelayMove>& prev,
+                                              const DelayMove& move, qint64 asSoonNs, qint64 packetHostNs,
+                                              double ratePct);
+    // Whether two moves (either none) are the same move.
+    static bool sameMove(const std::optional<DelayMove>& a, const std::optional<DelayMove>& b);
+
+    // The picture's delay behind capture while the sound plays as soon as it
+    // can: the sound's own measured delay (lipSyncNs, its route's offset in
+    // it); 0 for none: a plan at D holds the picture by D instead, and with no
+    // sound playing (no plan) or no delay known the picture shows as soon as
+    // it can.
+    static qint64 aloneDelayNs(const GlidePlan* plan, qint64 lipSyncNs);
+    // Where the picture goes for what was captured at packetHostNs (ns behind
+    // capture; 0 for as soon as it can), before PictureGlide eases toward it:
+    //  - a plan at D: the plan's line, whatever the host's target says;
+    //  - a target with lipSync: the player's own measured sound delay
+    //    (ownSoundNs, fresher than the host's), else the target's pictureMs,
+    //    else 0;
+    //  - a target without lipSync, pictureMs 0 or not known: 0;
+    //  - a target without lipSync, pictureMs above 0 (grouped, not at D yet,
+    //    so its sound plays as soon as it can): that sound's delay, its own
+    //    figure, else its floor, else 0; never the group's D nor the line;
+    //  - no target (an older host): aloneDelayNs with the `playing`-gated
+    //    lipSyncNs.
+    static qint64 pictureTargetNs(const GlidePlan* plan, qint64 packetHostNs, const std::optional<PictureTarget>& target,
+                                  qint64 ownSoundNs, qint64 lipSyncNs);
 
     // Whether what was captured at packetHostNs falls under prev rather than
     // move.
@@ -79,6 +177,12 @@ public:
     // it, which at the start of play, mid 0 -> D glide, is the accepted echo.
     static bool isJoiner(const std::optional<DelayMove>& prev, const DelayMove& move, qint64 packetHostNs,
                          qint64 asSoonNs, qint64 jumpNs);
+
+private:
+    std::vector<qint64> lineCuts(qint64 from, qint64 to) const;
+    qint64 floorCrossNs(const DelayMove& m, qint64 end) const;
+    double lineSlope(qint64 packetHostNs) const;
+    double easeSlope() const;
 };
 
 }
