@@ -25,8 +25,9 @@ What the fork changes
 ---------------------
 
 New code lives in app/strmqt/ and tests/. Edits to upstream files are kept
-small, and are marked "StrmQt fork" where they are code. README.md and
-docs/ describe the behaviour, the protocol and what has been tested.
+small, and are marked "StrmQt fork" where they are code. README.md
+describes the behaviour; the shared protocol is at
+https://github.com/mpengellyCA/strmqt-protocol.
 
 Brand assets and fonts
 ----------------------
