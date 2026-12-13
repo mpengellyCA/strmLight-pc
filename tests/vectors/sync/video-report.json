@@ -1,0 +1,390 @@
+{
+ "about": "The sync report's video object (spec/sync-report.md, report v3). encode: what a TV writes for its figures, text exact. decode: what the host keeps of each key (null = ignored; keys not listed are absent). netKey: the hash's input text and key.",
+ "encode": [
+  {
+   "about": "Wi-Fi, every figure known",
+   "snapshot": {
+    "w": 1920,
+    "h": 1080,
+    "fps": 30,
+    "kbps": 15000,
+    "codec": "hevc",
+    "frames": 30,
+    "lost": 0,
+    "lossEvents": 0,
+    "fecRecovered": 4,
+    "fecUnrecoverable": 0,
+    "recoveryDropped": 0,
+    "poor": false,
+    "rttMs": 4,
+    "rttVarMs": 2,
+    "decodeMs": 6.1,
+    "pending": 1,
+    "dropped": 0,
+    "net": "wifi",
+    "rssi": -61,
+    "linkMbps": 433,
+    "band": 5,
+    "netKey": "6a58069ffb882177"
+   },
+   "json": "{\"w\":1920,\"h\":1080,\"fps\":30,\"kbps\":15000,\"codec\":\"hevc\",\"frames\":30,\"lost\":0,\"lossEvents\":0,\"fecRecovered\":4,\"fecUnrecoverable\":0,\"recoveryDropped\":0,\"poor\":false,\"rttMs\":4,\"rttVarMs\":2,\"decodeMs\":6.1,\"pending\":1,\"dropped\":0,\"net\":\"wifi\",\"rssi\":-61,\"linkMbps\":433,\"band\":5,\"netKey\":\"6a58069ffb882177\"}"
+  },
+  {
+   "about": "Ethernet: no Wi-Fi keys; 2 frames lost in one gap",
+   "snapshot": {
+    "w": 3840,
+    "h": 2160,
+    "fps": 60,
+    "kbps": 40000,
+    "codec": "av1",
+    "frames": 58,
+    "lost": 2,
+    "lossEvents": 1,
+    "fecRecovered": 0,
+    "fecUnrecoverable": 1,
+    "recoveryDropped": 1,
+    "poor": true,
+    "rttMs": 1,
+    "rttVarMs": 0,
+    "decodeMs": 3.24,
+    "pending": 0,
+    "dropped": 3,
+    "net": "eth",
+    "netKey": "6aa4e08e22009615"
+   },
+   "json": "{\"w\":3840,\"h\":2160,\"fps\":60,\"kbps\":40000,\"codec\":\"av1\",\"frames\":58,\"lost\":2,\"lossEvents\":1,\"fecRecovered\":0,\"fecUnrecoverable\":1,\"recoveryDropped\":1,\"poor\":true,\"rttMs\":1,\"rttVarMs\":0,\"decodeMs\":3.2,\"pending\":0,\"dropped\":3,\"net\":\"eth\",\"netKey\":\"6aa4e08e22009615\"}"
+  },
+  {
+   "about": "first report: nothing decoded yet; RTT, decode time and pending not known yet",
+   "snapshot": {
+    "w": 1280,
+    "h": 720,
+    "fps": 30,
+    "kbps": 8000,
+    "codec": "h264",
+    "frames": 0,
+    "lost": 0,
+    "lossEvents": 0,
+    "fecRecovered": 0,
+    "fecUnrecoverable": 0,
+    "recoveryDropped": 0,
+    "poor": false,
+    "dropped": 0,
+    "net": "other",
+    "netKey": "5c7ca63304b0d186"
+   },
+   "json": "{\"w\":1280,\"h\":720,\"fps\":30,\"kbps\":8000,\"codec\":\"h264\",\"frames\":0,\"lost\":0,\"lossEvents\":0,\"fecRecovered\":0,\"fecUnrecoverable\":0,\"recoveryDropped\":0,\"poor\":false,\"dropped\":0,\"net\":\"other\",\"netKey\":\"5c7ca63304b0d186\"}"
+  },
+  {
+   "about": "Wi-Fi with its signal and link speed unknown: only the keys known are written",
+   "snapshot": {
+    "w": 1920,
+    "h": 1080,
+    "fps": 60,
+    "kbps": 25000,
+    "codec": "hevc",
+    "frames": 60,
+    "lost": 0,
+    "lossEvents": 0,
+    "fecRecovered": 0,
+    "fecUnrecoverable": 0,
+    "recoveryDropped": 0,
+    "poor": false,
+    "rttMs": 12,
+    "rttVarMs": 5,
+    "decodeMs": 8.0,
+    "pending": 2,
+    "dropped": 0,
+    "net": "wifi",
+    "band": 2,
+    "netKey": "7f27158dd870307d"
+   },
+   "json": "{\"w\":1920,\"h\":1080,\"fps\":60,\"kbps\":25000,\"codec\":\"hevc\",\"frames\":60,\"lost\":0,\"lossEvents\":0,\"fecRecovered\":0,\"fecUnrecoverable\":0,\"recoveryDropped\":0,\"poor\":false,\"rttMs\":12,\"rttVarMs\":5,\"decodeMs\":8.0,\"pending\":2,\"dropped\":0,\"net\":\"wifi\",\"band\":2,\"netKey\":\"7f27158dd870307d\"}"
+  },
+  {
+   "about": "a decode time under 0.05 ms is written 0.0",
+   "snapshot": {
+    "w": 1920,
+    "h": 1080,
+    "fps": 30,
+    "kbps": 15000,
+    "codec": "hevc",
+    "frames": 1,
+    "lost": 0,
+    "lossEvents": 0,
+    "fecRecovered": 0,
+    "fecUnrecoverable": 0,
+    "recoveryDropped": 0,
+    "poor": false,
+    "decodeMs": 0.04,
+    "dropped": 0,
+    "net": "wifi",
+    "netKey": "71900fe71d01e5f5"
+   },
+   "json": "{\"w\":1920,\"h\":1080,\"fps\":30,\"kbps\":15000,\"codec\":\"hevc\",\"frames\":1,\"lost\":0,\"lossEvents\":0,\"fecRecovered\":0,\"fecUnrecoverable\":0,\"recoveryDropped\":0,\"poor\":false,\"decodeMs\":0.0,\"dropped\":0,\"net\":\"wifi\",\"netKey\":\"71900fe71d01e5f5\"}"
+  },
+  {
+   "about": "a decode time that rounds up",
+   "snapshot": {
+    "w": 1920,
+    "h": 1080,
+    "fps": 30,
+    "kbps": 15000,
+    "codec": "hevc",
+    "frames": 1,
+    "lost": 0,
+    "lossEvents": 0,
+    "fecRecovered": 0,
+    "fecUnrecoverable": 0,
+    "recoveryDropped": 0,
+    "poor": false,
+    "decodeMs": 12.37,
+    "dropped": 0,
+    "net": "wifi",
+    "netKey": "71900fe71d01e5f5"
+   },
+   "json": "{\"w\":1920,\"h\":1080,\"fps\":30,\"kbps\":15000,\"codec\":\"hevc\",\"frames\":1,\"lost\":0,\"lossEvents\":0,\"fecRecovered\":0,\"fecUnrecoverable\":0,\"recoveryDropped\":0,\"poor\":false,\"decodeMs\":12.4,\"dropped\":0,\"net\":\"wifi\",\"netKey\":\"71900fe71d01e5f5\"}"
+  }
+ ],
+ "decode": [
+  {
+   "about": "every key, in range",
+   "json": "{\"w\":1920,\"h\":1080,\"fps\":30,\"kbps\":15000,\"codec\":\"hevc\",\"frames\":30,\"lost\":0,\"lossEvents\":0,\"fecRecovered\":4,\"fecUnrecoverable\":0,\"recoveryDropped\":0,\"poor\":false,\"rttMs\":4,\"rttVarMs\":2,\"decodeMs\":6.1,\"pending\":1,\"dropped\":0,\"net\":\"wifi\",\"rssi\":-61,\"linkMbps\":433,\"band\":5,\"netKey\":\"6a58069ffb882177\"}",
+   "accepted": {
+    "w": 1920,
+    "h": 1080,
+    "fps": 30,
+    "kbps": 15000,
+    "codec": "hevc",
+    "frames": 30,
+    "lost": 0,
+    "lossEvents": 0,
+    "fecRecovered": 4,
+    "fecUnrecoverable": 0,
+    "recoveryDropped": 0,
+    "poor": false,
+    "rttMs": 4,
+    "rttVarMs": 2,
+    "decodeMs": 6.1,
+    "pending": 1,
+    "dropped": 0,
+    "net": "wifi",
+    "rssi": -61,
+    "linkMbps": 433,
+    "band": 5,
+    "netKey": "6a58069ffb882177"
+   }
+  },
+  {
+   "about": "only some keys: the rest are absent, not 0",
+   "json": "{\"w\":1920,\"h\":1080,\"frames\":30,\"net\":\"eth\"}",
+   "accepted": {
+    "w": 1920,
+    "h": 1080,
+    "frames": 30,
+    "net": "eth"
+   }
+  },
+  {
+   "about": "wrong types are ignored key by key",
+   "json": "{\"w\":\"1920\",\"fps\":30,\"frames\":\"30\",\"poor\":1,\"decodeMs\":\"6.1\",\"codec\":7,\"netKey\":12,\"net\":7}",
+   "accepted": {
+    "w": null,
+    "fps": 30,
+    "frames": null,
+    "poor": null,
+    "decodeMs": null,
+    "codec": null,
+    "netKey": null,
+    "net": null
+   }
+  },
+  {
+   "about": "out of range (as written, inclusive) is ignored",
+   "json": "{\"frames\":1e18,\"lost\":-1,\"h\":0,\"w\":9000,\"pending\":1000.9,\"rttMs\":60001,\"decodeMs\":10000.5,\"fps\":241}",
+   "accepted": {
+    "frames": null,
+    "lost": null,
+    "h": null,
+    "w": null,
+    "pending": null,
+    "rttMs": null,
+    "decodeMs": null,
+    "fps": null
+   }
+  },
+  {
+   "about": "bounds are kept; a fraction in range is truncated toward zero; -0 is 0, -0.5 is out of range",
+   "json": "{\"frames\":1000000000,\"lost\":2.0,\"dropped\":2.7,\"lossEvents\":-0.0,\"fecRecovered\":-0.5,\"pending\":1000,\"w\":8192,\"decodeMs\":10000}",
+   "accepted": {
+    "frames": 1000000000,
+    "lost": 2,
+    "dropped": 2,
+    "lossEvents": 0,
+    "fecRecovered": null,
+    "pending": 1000,
+    "w": 8192,
+    "decodeMs": 10000.0
+   }
+  },
+  {
+   "about": "codec and net are case-sensitive; an unknown codec is ignored; an unknown transport string is other",
+   "json": "{\"codec\":\"HEVC\",\"net\":\"WIFI\"}",
+   "accepted": {
+    "codec": null,
+    "net": "other"
+   }
+  },
+  {
+   "about": "another codec",
+   "json": "{\"codec\":\"vp9\"}",
+   "accepted": {
+    "codec": null
+   }
+  },
+  {
+   "about": "a netKey that is not 16 lowercase hex is ignored",
+   "json": "{\"netKey\":\"6A58069FFB882177\",\"w\":1280}",
+   "accepted": {
+    "netKey": null,
+    "w": 1280
+   }
+  },
+  {
+   "about": "Wi-Fi keys are kept only when net is wifi",
+   "json": "{\"net\":\"eth\",\"rssi\":-50,\"linkMbps\":866,\"band\":5}",
+   "accepted": {
+    "net": "eth",
+    "rssi": null,
+    "linkMbps": null,
+    "band": null
+   }
+  },
+  {
+   "about": "Wi-Fi keys out of range",
+   "json": "{\"net\":\"wifi\",\"rssi\":5,\"band\":3,\"linkMbps\":100001}",
+   "accepted": {
+    "net": "wifi",
+    "rssi": null,
+    "band": null,
+    "linkMbps": null
+   }
+  },
+  {
+   "about": "unknown keys are ignored",
+   "json": "{\"w\":1280,\"h\":720,\"ssid\":\"home\",\"extra\":{\"a\":1}}",
+   "accepted": {
+    "w": 1280,
+    "h": 720
+   }
+  },
+  {
+   "about": "rssi -127 is Android's unknown and is ignored; -126 is kept",
+   "json": "{\"net\":\"wifi\",\"rssi\":-127}",
+   "accepted": {
+    "net": "wifi",
+    "rssi": null
+   }
+  },
+  {
+   "about": "the weakest signal kept",
+   "json": "{\"net\":\"wifi\",\"rssi\":-126}",
+   "accepted": {
+    "net": "wifi",
+    "rssi": -126
+   }
+  },
+  {
+   "about": "recoveryDropped: a count like the others",
+   "json": "{\"recoveryDropped\":3,\"lost\":5}",
+   "accepted": {
+    "recoveryDropped": 3,
+    "lost": 5
+   }
+  },
+  {
+   "about": "recoveryDropped out of range or of another type",
+   "json": "{\"recoveryDropped\":-1,\"w\":1280}",
+   "accepted": {
+    "recoveryDropped": null,
+    "w": 1280
+   }
+  }
+ ],
+ "netKey": [
+  {
+   "about": "Wi-Fi with one gateway and DNS server",
+   "transport": "wifi",
+   "gateways": [
+    "192.0.2.1"
+   ],
+   "dnsServers": [
+    "192.0.2.1"
+   ],
+   "domain": "lan",
+   "text": "wifi|192.0.2.1|192.0.2.1|lan",
+   "key": "6a58069ffb882177"
+  },
+  {
+   "about": "two of each, given unsorted; no domain (a global IPv6 gateway is not among them: the reader leaves those out)",
+   "transport": "wifi",
+   "gateways": [
+    "192.0.2.254",
+    "192.0.2.1"
+   ],
+   "dnsServers": [
+    "198.51.100.53",
+    "192.0.2.1"
+   ],
+   "domain": "",
+   "text": "wifi|192.0.2.1,192.0.2.254|192.0.2.1,198.51.100.53|",
+   "key": "7f27158dd870307d"
+  },
+  {
+   "about": "the same router by Ethernet is another network",
+   "transport": "eth",
+   "gateways": [
+    "192.0.2.1"
+   ],
+   "dnsServers": [
+    "192.0.2.1"
+   ],
+   "domain": "lan",
+   "text": "eth|192.0.2.1|192.0.2.1|lan",
+   "key": "6aa4e08e22009615"
+  },
+  {
+   "about": "nothing readable: the transport alone",
+   "transport": "wifi",
+   "gateways": [],
+   "dnsServers": [],
+   "domain": "",
+   "text": "wifi|||",
+   "key": "f1cce5d0d0cc84c4"
+  },
+  {
+   "about": "another transport, nothing readable",
+   "transport": "other",
+   "gateways": [],
+   "dnsServers": [],
+   "domain": "",
+   "text": "other|||",
+   "key": "5c7ca63304b0d186"
+  },
+  {
+   "about": "a link-local gateway (its %wlan0 scope left off by the reader) and a DNS server listed twice (kept once)",
+   "transport": "wifi",
+   "gateways": [
+    "fe80::1",
+    "192.0.2.1"
+   ],
+   "dnsServers": [
+    "192.0.2.1",
+    "192.0.2.1"
+   ],
+   "domain": "lan",
+   "text": "wifi|192.0.2.1,fe80::1|192.0.2.1|lan",
+   "key": "71900fe71d01e5f5"
+  }
+ ]
+}
