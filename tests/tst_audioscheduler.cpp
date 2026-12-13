@@ -372,6 +372,38 @@ class AudioSchedulerTest : public QObject
         m_Scheduler->setSink(m_Sink.get());
     }
 
+    // Frames heard from local time `from` to `to` captured (host time) before `markHost`.
+    int heardBefore(qint64 markHost, qint64 from, qint64 to)
+    {
+        int count = 0;
+        for (const FakeSink::Heard& h : m_Sink->heard()) {
+            if (h.at < from || h.at > to || h.value <= 0 || h.value >= 1) {
+                continue;
+            }
+            const qint64 frame = std::llround(double(h.value) * kHostScale) - 1;
+            if (hostCapture(frame / 480) + (frame % 480) * S / RATE < markHost) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // Instant until `mark` (host), then synced with `jump`; the frames heard checked after it.
+    void switchBackToSynced(bool jump)
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(4 * S);
+        QVERIFY(!m_Scheduler->playingAtD());
+        const qint64 mark = 5 * S + H;
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{true, mark, jump}, ModeSwitch{false, 0, false}));
+        runUntil(9 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+    }
+
 private slots:
     void initTestCase() { m_Identity = TestIdentity::make("StrmQt"); }
 
@@ -1263,6 +1295,88 @@ private slots:
         auto [moonWorst, moonCount] = worstOff(*m_Sink, kEased + 2 * S, 300);
         Q_UNUSED(moonWorst);
         QCOMPARE(moonCount, 0);
+    }
+
+    // --- The host's instant/synced switches (Android 0.9.5-rc6) ---
+
+    void atDASwitchToInstantCutsAtTheMark()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(kEased + 4 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        const qint64 mark = kEased + 5 * S + H;
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, mark, false}, ModeSwitch{true, 0, false}));
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(!m_Scheduler->playingAtD());
+        QCOMPARE(m_Host->delayNs(), 0LL);
+        // Cut when the mark's block comes, not D after it: what was due at D before the mark is
+        // let go, and from the mark it is heard as soon as it can. What the sink already held
+        // (aheadMs 60, a packet, its 20 ms) and the 20 ms fade are heard out first.
+        const qint64 cut = mark - H + kFastest;
+        const qint64 heardOut = cut + 120 * MS;
+        QVERIFY(heardBefore(mark, cut, heardOut) > 0);
+        QCOMPARE(heardBefore(mark, heardOut, kEased + 8 * S), 0);
+        auto [worst, count] = worstHostOff(*m_Sink, heardOut, 0);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 100 * MS, qPrintable(QString("heard %1 ms after capture").arg(worst / 1e6)));
+        // At D right up to the cut (the few ms the ease's end leaves still being trimmed out).
+        auto [atD, atDCount] = worstHostOff(*m_Sink, kEased + 4 * S, 300, cut);
+        QVERIFY(atDCount > 30'000);
+        QVERIFY2(atD < 5 * MS, qPrintable(QString("%1 ms off D").arg(atD / 1e6)));
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+    }
+
+    void instantPlaysAsSoonAsItCanUnderAGroupAtD()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(4 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(!m_Scheduler->playingAtD());
+        QCOMPARE(m_Host->delayNs(), 0LL);
+        auto [worst, count] = worstHostOff(*m_Sink, 2 * S, 0);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 100 * MS, qPrintable(QString("heard %1 ms after capture").arg(worst / 1e6)));
+    }
+
+    void modesAreTheHostsSoundsOnly()
+    {
+        // Moonlight's own sound is not the host's to switch: it stays at D, the host's blocks
+        // coming (not playing) and instant from the start.
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt));
+        m_HostFrom = 0;
+        runUntil(kEased + 2 * S);
+        QVERIFY(!m_Scheduler->onHostSound());
+        QVERIFY(m_Scheduler->playingAtD());
+    }
+
+    void aSwitchToSyncedThatSaysJumpGoesOntoDAtOnce()
+    {
+        switchBackToSynced(true);
+        // The mark's block is due at its capture plus D: on the line from there, no ease.
+        const qint64 due = 5 * S + 300 * MS;
+        auto [worst, count] = worstHostOff(*m_Sink, due + 50 * MS, 300);
+        QVERIFY(count > 150'000);
+        QVERIFY2(worst < 3 * MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+    }
+
+    void aSwitchToSyncedThatSaysEaseEasesOntoD()
+    {
+        switchBackToSynced(false);
+        // From where it was heard instant, at the glide rate: a second on it is still far off D.
+        auto [worst, count] = worstHostOff(*m_Sink, 6 * S, 300, 7 * S);
+        QVERIFY(count > 30'000);
+        QVERIFY2(worst > 100 * MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
 
     void aDriftingSinkIsTrimmedNotNudged()

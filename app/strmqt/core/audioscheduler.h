@@ -157,6 +157,14 @@ private:
     std::unique_ptr<Packet> take();
     std::unique_ptr<Packet> takeHost();
     void switchSource(bool toHost);
+    // What the stretch holds goes out, then the next 20 ms of the source
+    // playing (m_Packet from m_Frame, then its queue) start fading out; the
+    // packet is let go.
+    void fadeOut();
+    // Synced to instant at the host's mark: the next 20 ms of what was due at
+    // D fade out under the instant sound, every block captured before the
+    // mark is let go, and it plays as soon as it can from the mark.
+    void cutToInstant(qint64 markNs);
     void publishDelay(qint64 delayNs);
     qint64 hostNsOf(const Packet& p, int frame, std::optional<qint64> base) const;
     void onNewSink(qint64 now);
@@ -276,6 +284,10 @@ private:
     // just come to play at D.
     std::optional<DelayMove> m_Ease;
     bool m_EnteringD = false;
+    // That entry onto D goes onto the line at once (the host's switch to synced says jump).
+    bool m_EnterByJump = false;
+    // It played instant since it last played at D (ModePlayhead::fromInstant).
+    bool m_FromInstant = false;
     // The plan the last packet at D was played by; null off D. A change of
     // the line under it is eased from where that plan is heard.
     std::shared_ptr<const GlidePlan> m_Followed;
