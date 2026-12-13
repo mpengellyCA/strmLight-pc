@@ -29,6 +29,9 @@ class RemoteNavTest : public QObject
         return out;
     }
 
+    // A stand-in scancode for a key.
+    static int key(const QString& name) { return int(qHash(name) & 0xffff); }
+
     // Runs the repeat clock from `from` to `to` a millisecond at a time.
     static void runClock(RemoteNav& n, qint64 from, qint64 to)
     {
@@ -76,11 +79,11 @@ private slots:
     void aKeyIsOnePressAndEveryKeyIsTaken()
     {
         RemoteNav n = nav();
-        QVERIFY(n.keyDown("Return", false, 0));
-        QVERIFY(n.keyUp("Return", 10));
+        QVERIFY(n.keyDown(key("Return"), "Return", false, 0));
+        QVERIFY(n.keyUp(key("Return"), 10));
         // Not a StrmQt key: still taken, so it never lands on the host's desktop.
-        QVERIFY(n.keyDown("Q", false, 20));
-        QVERIFY(n.keyUp("Q", 30));
+        QVERIFY(n.keyDown(key("Q"), "Q", false, 20));
+        QVERIFY(n.keyUp(key("Q"), 30));
         runClock(n, 0, 2000);
         QCOMPARE(m_Sent.size(), size_t(1));
         QCOMPARE(m_Sent[0], std::make_pair(QString("nav.select"), false));
@@ -89,7 +92,7 @@ private slots:
     void aHeldArrowRepeatsOnStrmQtsLadder()
     {
         RemoteNav n = nav();
-        n.keyDown("Down", false, 0);
+        n.keyDown(key("Down"), "Down", false, 0);
         QCOMPARE(n.msUntilDue(0), RemoteNav::kRepeatDelayMs);
         runClock(n, 0, RemoteNav::kRepeatDelayMs - 1);
         QCOMPARE(m_Sent.size(), size_t(1)); // a flick stays one step
@@ -106,7 +109,7 @@ private slots:
         }
         QCOMPARE(n.msUntilDue(t), RemoteNav::kRepeatFastestMs);
         const size_t held = m_Sent.size();
-        n.keyUp("Down", t + 1);
+        n.keyUp(key("Down"), t + 1);
         QCOMPARE(n.msUntilDue(t + 1), -1);
         runClock(n, t + 1, t + 2000);
         QCOMPARE(m_Sent.size(), held);
@@ -115,8 +118,8 @@ private slots:
     void selectAndMenuDoNotRepeat()
     {
         RemoteNav n = nav();
-        n.keyDown("Return", false, 0);
-        n.keyDown("M", false, 5);
+        n.keyDown(key("Return"), "Return", false, 0);
+        n.keyDown(key("M"), "M", false, 5);
         QCOMPARE(n.msUntilDue(5), -1);
         runClock(n, 0, 3000);
         QCOMPARE(actions(), QStringList({"nav.select", "app.toggleMenu"}));
@@ -125,9 +128,9 @@ private slots:
     void theNewestHeldDirectionWinsAndReleasingTheOldOneDoesNotStopIt()
     {
         RemoteNav n = nav();
-        n.keyDown("Down", false, 0);
-        n.keyDown("Right", false, 100);
-        n.keyUp("Down", 150);
+        n.keyDown(key("Down"), "Down", false, 0);
+        n.keyDown(key("Right"), "Right", false, 100);
+        n.keyUp(key("Down"), 150);
         runClock(n, 100, 100 + RemoteNav::kRepeatDelayMs);
         QCOMPARE(actions(), QStringList({"nav.down", "nav.right", "nav.right"}));
     }
@@ -135,7 +138,7 @@ private slots:
     void losingFocusLetsGoOfAHeldKey()
     {
         RemoteNav n = nav();
-        n.keyDown("Up", false, 0);
+        n.keyDown(key("Up"), "Up", false, 0);
         n.releaseAll();
         runClock(n, 0, 2000);
         QCOMPARE(actions(), QStringList({"nav.up"}));
@@ -212,8 +215,8 @@ private slots:
         RemoteNav n = nav();
         n.toggleMode();
         QCOMPARE(n.mode(), RemoteNav::Mode::Passthrough);
-        QVERIFY(!n.keyDown("Up", false, 0));
-        QVERIFY(!n.keyUp("Up", 10));
+        QVERIFY(!n.keyDown(key("Up"), "Up", false, 0));
+        QVERIFY(!n.keyUp(key("Up"), 10));
         QVERIFY(!n.mouseMotion(500, 0, 20));
         QVERIFY(!n.mouseButton(RemoteNav::MouseButton::Left, true, 30));
         QVERIFY(!n.mouseWheel(0, 1, 40));
@@ -226,13 +229,87 @@ private slots:
     void switchingToPassthroughLetsGoOfAHeldKey()
     {
         RemoteNav n = nav();
-        n.keyDown("Up", false, 0);
+        n.keyDown(key("Up"), "Up", false, 0);
         n.setMode(RemoteNav::Mode::Passthrough);
         runClock(n, 0, 2000);
         QCOMPARE(actions(), QStringList({"nav.up"}));
         // Its release, arriving now, is not Sunshine's either: no key-up for a
         // key-down it never saw. Taken.
-        QVERIFY(n.keyUp("Up", 2001));
+        QVERIFY(n.keyUp(key("Up"), 2001));
+    }
+    void aStaleTakenKeyNeverSwallowsAPassthroughRelease()
+    {
+        RemoteNav n = nav();
+        n.keyDown(key("Up"), "Up", false, 0);
+        // Its release is lost (focus went elsewhere).
+        n.releaseAll();
+        n.setMode(RemoteNav::Mode::Passthrough);
+        QVERIFY(!n.keyDown(key("Up"), "Up", false, 100));
+        QVERIFY(!n.keyUp(key("Up"), 110));
+    }
+
+    void aKeyIsTrackedByItsScancodeNotItsName()
+    {
+        RemoteNav n = nav();
+        // Pressed under one layout, released under another (Alt+Shift).
+        n.keyDown(30, QString::fromUtf8("Ф"), false, 0);
+        n.setMode(RemoteNav::Mode::Passthrough);
+        QVERIFY(n.keyUp(30, 10));
+    }
+
+    void aKeyWithAModifierIsTakenAndSendsNothing()
+    {
+        RemoteNav n = nav();
+        QVERIFY(n.keyDown(key("K"), "K", true, 0));
+        QVERIFY(n.keyDown(key("Up"), "Up", true, 10));
+        QCOMPARE(n.msUntilDue(10), -1);
+        runClock(n, 0, 2000);
+        QVERIFY(m_Sent.empty());
+    }
+
+    void heldSeeksAndSidewaysStepsKeepStrmQtsPlayerPace()
+    {
+        // StrmQt floors a held horizontal at 250 ms in its player, where
+        // Left/Right scrub; the remote cannot tell the player from a page.
+        for (const QString name : {QString("Right"), QString("Left"), QString("L"), QString("J"), QString("AudioFastForward")}) {
+            RemoteNav n = nav();
+            n.keyDown(key(name), name, false, 0);
+            runClock(n, 0, 5000);
+            n.keyUp(key(name), 5001);
+            // The press, the first repeat at 380 ms, then one per 250 ms.
+            QCOMPARE(int(m_Sent.size()), 2 + (5000 - RemoteNav::kRepeatDelayMs) / RemoteNav::kSeekFloorMs);
+        }
+        // Vertical keeps the fast ladder.
+        RemoteNav n = nav();
+        n.keyDown(key("Down"), "Down", false, 0);
+        runClock(n, 0, 5000);
+        QVERIFY(m_Sent.size() > 100);
+    }
+
+    void aTurnInOneMouseGestureIsAPressNotARepeat()
+    {
+        RemoteNav n = nav();
+        n.mouseMotion(RemoteNav::kMouseStepPx, 0, 0);
+        n.mouseMotion(RemoteNav::kMouseStepPx, 0, 10);
+        n.mouseMotion(0, RemoteNav::kMouseStepPx, 20);
+        QCOMPARE(actions(), QStringList({"nav.right", "nav.right", "nav.down"}));
+        QCOMPARE(m_Sent[1].second, true);
+        QCOMPARE(m_Sent[2].second, false); // a repeat would be dropped while "right" is in flight
+    }
+
+    void aButtonPressedInPassthroughIsReleasedThere()
+    {
+        RemoteNav n = nav();
+        n.setMode(RemoteNav::Mode::Passthrough);
+        QVERIFY(!n.mouseButton(RemoteNav::MouseButton::Left, true, 0));
+        n.setMode(RemoteNav::Mode::Nav);
+        // Its release is Sunshine's, not a press of A's.
+        QVERIFY(!n.mouseButton(RemoteNav::MouseButton::Left, false, 10));
+        QVERIFY(m_Sent.empty());
+        // A button pressed in Nav is released in Nav, whatever the mode by then.
+        n.mouseButton(RemoteNav::MouseButton::Right, true, 20);
+        n.setMode(RemoteNav::Mode::Passthrough);
+        QVERIFY(n.mouseButton(RemoteNav::MouseButton::Right, false, 30));
     }
 };
 

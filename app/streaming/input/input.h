@@ -146,6 +146,13 @@ public:
     void tickRemoteNav();
     int remoteNavWaitMs(int maxMs);
 
+private:
+    static qint64 remoteNavNow();
+    // StrmQt's remote has the keyboard and mouse (not Sunshine).
+    static bool remoteNavHasInput();
+
+public:
+
     bool isCaptureActive();
 
     bool isSystemKeyCaptureActive();

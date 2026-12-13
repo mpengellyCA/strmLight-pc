@@ -53,6 +53,11 @@ public:
     static constexpr int kRepeatFastMs = 90;
     static constexpr int kRepeatFastestMs = 38;
     static constexpr int kStepsBeforeAccel = 6;
+    // A held seek, and a held Left/Right, never repeats faster than this:
+    // StrmQt's pad floors a held horizontal at 250 ms in its player, where
+    // Left/Right scrub (GamepadDecision.h seekFloorMs), and the remote
+    // cannot tell the player from a page.
+    static constexpr int kSeekFloorMs = 250;
 
     // The mouse as a stick: one step per this much travel along the dominant
     // axis, which must lead the other by kDominance (StrmQt's stick: 1.5).
@@ -84,11 +89,14 @@ public:
 
     // Whether the key was taken (never to reach Sunshine). In Nav mode every
     // key is taken, mapped or not: on a StrmQt host a key that went through
-    // would land on whatever desktop the host has, not on StrmQt.
-    bool keyDown(const QString& name, bool withModifiers, qint64 nowMs);
-    bool keyUp(const QString& name, qint64 nowMs);
+    // would land on whatever desktop the host has, not on StrmQt. `key`
+    // tracks the key (its scancode: the name can change with the layout
+    // between press and release); `name` maps it.
+    bool keyDown(int key, const QString& name, bool withModifiers, qint64 nowMs);
+    bool keyUp(int key, qint64 nowMs);
 
-    // Whether the mouse event was taken.
+    // Whether the mouse event was taken. A button's release goes where its
+    // press went, whatever the mode is by then.
     bool mouseMotion(int dx, int dy, qint64 nowMs);
     bool mouseButton(MouseButton button, bool down, qint64 nowMs);
     // Notches, positive up and right (SDL's sign).
@@ -104,23 +112,29 @@ public:
 
 private:
     static bool repeats(const QString& action);
+    static bool paced(const QString& action);
 
     Send m_Send;
     Mode m_Mode = Mode::Nav;
 
-    // The held key that repeats; empty when none.
-    QString m_HeldKey;
+    // The held key that repeats (when m_HeldAction is not empty).
+    int m_HeldKey = 0;
     QString m_HeldAction;
     int m_Emitted = 0;
     qint64 m_NextDueMs = 0;
     // Keys pressed in Nav mode and not yet released: their releases are
     // taken too, whatever the mode is by then.
-    QSet<QString> m_TakenKeys;
+    QSet<int> m_TakenKeys;
+    // Buttons pressed in Nav mode (taken) and in Passthrough (Sunshine's),
+    // and not yet released.
+    QSet<int> m_TakenButtons;
+    QSet<int> m_PassedButtons;
 
     double m_MouseX = 0;
     double m_MouseY = 0;
     qint64 m_LastMotionMs = 0;
     int m_MouseSteps = 0;
+    QString m_LastMouseAction;
 
     qint64 m_LastWheelMs = -1'000'000;
 };

@@ -77,8 +77,20 @@ void SdlInputHandler::performSpecialKeyCombo(KeyCombo combo)
         // them). Keys Sunshine holds are let go first: their releases would
         // be taken by the remote.
         if (auto nav = StrmQt::RemoteNav::active()) {
+            // Recaptured below in the new mode: relative for the remote's
+            // stick, the user's own mode for Sunshine.
+            setCaptureActive(false);
             nav->toggleMode();
             raiseAllKeys();
+            if (nav->mode() == StrmQt::RemoteNav::Mode::Nav) {
+                // Nor may a button Sunshine holds stay down: its release
+                // goes to Sunshine only if it is released (RemoteNav), and
+                // a drag across the toggle would otherwise leave it held.
+                for (int button : {BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, BUTTON_X1, BUTTON_X2}) {
+                    LiSendMouseButtonEvent(BUTTON_ACTION_RELEASE, button);
+                }
+            }
+            setCaptureActive(true);
             SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION,
                         "StrmQt remote: keyboard and mouse now go to %s",
                         nav->mode() == StrmQt::RemoteNav::Mode::Nav ? "StrmQt's remote" : "Sunshine");
@@ -244,8 +256,9 @@ void SdlInputHandler::handleKeyEvent(SDL_KeyboardEvent* event)
     if (auto nav = StrmQt::RemoteNav::active()) {
         const QString name = QString::fromUtf8(SDL_GetKeyName(event->keysym.sym));
         const bool withModifiers = (event->keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_GUI)) != 0;
-        const bool taken = event->state == SDL_PRESSED ? nav->keyDown(name, withModifiers, SDL_GetTicks())
-                                                       : nav->keyUp(name, SDL_GetTicks());
+        const bool taken = event->state == SDL_PRESSED
+                                   ? nav->keyDown(event->keysym.scancode, name, withModifiers, remoteNavNow())
+                                   : nav->keyUp(event->keysym.scancode, remoteNavNow());
         if (taken) {
             return;
         }

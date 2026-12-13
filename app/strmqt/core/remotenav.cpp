@@ -3,6 +3,7 @@
 
 #include <QHash>
 
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <cstdlib>
@@ -93,19 +94,28 @@ bool RemoteNav::repeats(const QString& action)
            || action == QLatin1String("player.seekBackward") || action == QLatin1String("player.seekForward");
 }
 
-bool RemoteNav::keyDown(const QString& name, bool withModifiers, qint64 nowMs)
+bool RemoteNav::paced(const QString& action)
+{
+    return action == QLatin1String("nav.left") || action == QLatin1String("nav.right")
+           || action == QLatin1String("player.seekBackward") || action == QLatin1String("player.seekForward");
+}
+
+bool RemoteNav::keyDown(int key, const QString& name, bool withModifiers, qint64 nowMs)
 {
     if (m_Mode != Mode::Nav) {
+        // Sunshine sees this press, so its release is Sunshine's too, even
+        // if an older press of the key was taken and its release was lost.
+        m_TakenKeys.remove(key);
         return false;
     }
-    m_TakenKeys.insert(name);
+    m_TakenKeys.insert(key);
     const QString action = actionForKey(name, withModifiers);
     if (action.isEmpty()) {
         return true;
     }
     m_Send(action, false);
     if (repeats(action)) {
-        m_HeldKey = name;
+        m_HeldKey = key;
         m_HeldAction = action;
         m_Emitted = 1;
         m_NextDueMs = nowMs + kRepeatDelayMs;
@@ -113,19 +123,15 @@ bool RemoteNav::keyDown(const QString& name, bool withModifiers, qint64 nowMs)
     return true;
 }
 
-bool RemoteNav::keyUp(const QString& name, qint64)
+bool RemoteNav::keyUp(int key, qint64)
 {
-    if (name == m_HeldKey) {
-        m_HeldKey.clear();
+    if (!m_HeldAction.isEmpty() && key == m_HeldKey) {
         m_HeldAction.clear();
     }
     // A release in passthrough is Sunshine's, unless its press was taken
     // here: then Sunshine never saw the press, so nor does it the release.
-    if (m_Mode == Mode::Nav) {
-        m_TakenKeys.remove(name);
-        return true;
-    }
-    return m_TakenKeys.remove(name);
+    const bool taken = m_TakenKeys.remove(key);
+    return m_Mode == Mode::Nav || taken;
 }
 
 bool RemoteNav::mouseMotion(int dx, int dy, qint64 nowMs)
@@ -158,7 +164,10 @@ bool RemoteNav::mouseMotion(int dx, int dy, qint64 nowMs)
         else {
             break;
         }
-        m_Send(action, m_MouseSteps > 0);
+        // A turn within a gesture is a press: as a repeat it would be
+        // dropped while the last step is still on its way.
+        m_Send(action, m_MouseSteps > 0 && action == m_LastMouseAction);
+        m_LastMouseAction = action;
         ++m_MouseSteps;
     }
     return true;
@@ -166,12 +175,18 @@ bool RemoteNav::mouseMotion(int dx, int dy, qint64 nowMs)
 
 bool RemoteNav::mouseButton(MouseButton button, bool down, qint64)
 {
+    const int id = int(button);
+    if (!down) {
+        if (m_PassedButtons.remove(id)) {
+            return false;
+        }
+        return m_TakenButtons.remove(id) || m_Mode == Mode::Nav;
+    }
     if (m_Mode != Mode::Nav) {
+        m_PassedButtons.insert(id);
         return false;
     }
-    if (!down) {
-        return true;
-    }
+    m_TakenButtons.insert(id);
     switch (button) {
     case MouseButton::Left: // the pad's A
         m_Send(QStringLiteral("nav.select"), false);
@@ -215,7 +230,11 @@ void RemoteNav::tick(qint64 nowMs)
     m_Send(m_HeldAction, true);
     ++m_Emitted;
     // StrmQt's ladder: the first `emitted` after the press is 2.
-    m_NextDueMs = nowMs + (m_Emitted > kStepsBeforeAccel + 1 ? kRepeatFastestMs : kRepeatFastMs);
+    int interval = m_Emitted > kStepsBeforeAccel + 1 ? kRepeatFastestMs : kRepeatFastMs;
+    if (paced(m_HeldAction)) {
+        interval = std::max(interval, kSeekFloorMs);
+    }
+    m_NextDueMs = nowMs + interval;
 }
 
 int RemoteNav::msUntilDue(qint64 nowMs) const
@@ -228,7 +247,6 @@ int RemoteNav::msUntilDue(qint64 nowMs) const
 
 void RemoteNav::releaseAll()
 {
-    m_HeldKey.clear();
     m_HeldAction.clear();
     m_MouseX = 0;
     m_MouseY = 0;
