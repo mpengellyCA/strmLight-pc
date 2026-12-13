@@ -71,6 +71,10 @@ std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
         return std::nullopt;
     }
     std::lock_guard<std::mutex> lock(m_Lock);
+    if (rtpNs <= m_ReleasedThroughRtpNs) {
+        // Let go by a switch to instant: shown as it comes.
+        return std::nullopt;
+    }
     for (const auto& [rtp, due] : m_Dues) {
         if (rtp == rtpNs) {
             return due;
@@ -85,11 +89,28 @@ std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
         delay = m_Glide.appliedNs();
     }
     else {
-        const qint64 target = GlidePlan::pictureTargetNs(m_Together->plan().get(), captured, m_Together->target(),
-                                                         m_Together->ownSoundNs(), m_Together->lipSyncNs());
-        m_LastTargetNs = target;
         m_LastSteppedNs = captured;
-        delay = m_Glide.delayNs(target, captured, PictureGlide::rateFor(m_Together->tunables().glideRatePct));
+        // The host's instant/synced switches, the pair read once (none: today's glide).
+        const std::optional<ModeSwitch::Pair> modes = m_Together->pictureModes();
+        const PictureGlide::Step step = PictureGlide::step(modes, captured, m_ShownInstant);
+        m_ShownInstant = PictureGlide::shownInstant(modes, step);
+        if (step == PictureGlide::Step::Instant) {
+            m_Glide.set(0);
+            m_LastTargetNs = 0;
+            delay = 0;
+        }
+        else {
+            const std::shared_ptr<const GlidePlan> plan = m_Together->plan();
+            const qint64 target = GlidePlan::pictureTargetNs(plan.get(), captured, m_Together->target(),
+                                                             m_Together->ownSoundNs(), m_Together->lipSyncNs());
+            m_LastTargetNs = target;
+            if (step == PictureGlide::Step::Jump && PictureGlide::canJump(plan.get(), m_Together->soundPassing())) {
+                // Onto D at once, as the sound. A sound that cannot jump (no
+                // plan, untimed, passing through): the picture glides.
+                m_Glide.set(PictureGlide::jumpTargetNs(plan.get(), captured, target));
+            }
+            delay = m_Glide.delayNs(target, captured, PictureGlide::rateFor(m_Together->tunables().glideRatePct));
+        }
     }
     std::optional<qint64> due = delay > 0 ? std::optional<qint64>(clock->localAt(captured + delay)) : std::nullopt;
     m_Dues.emplace_back(rtpNs, due);
@@ -97,6 +118,18 @@ std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
         m_Dues.pop_front();
     }
     return due;
+}
+
+bool VideoHold::releaseQueued(qint64 headRtpNs, qint64 newestRtpNs, qint64 nowNs)
+{
+    const std::optional<ModeSwitch::Pair> modes = m_Together->pictureModes();
+    const std::optional<qint64> base = modes ? m_Schedule.baseNs(nowNs) : std::nullopt;
+    if (!base || !PictureGlide::releaseQueued(modes, *base + headRtpNs, *base + newestRtpNs)) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_Lock);
+    m_ReleasedThroughRtpNs = std::max(m_ReleasedThroughRtpNs, newestRtpNs);
+    return true;
 }
 
 bool VideoHold::waitsForBase(qint64 nowNs) const

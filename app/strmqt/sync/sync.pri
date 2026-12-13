@@ -16,6 +16,8 @@ SOURCES += \
     $$PWD/pictureglide.cpp \
     $$PWD/latencystats.cpp \
     $$PWD/mediaschedule.cpp \
+    $$PWD/modeplayhead.cpp \
+    $$PWD/modeswitch.cpp \
     $$PWD/planfloor.cpp \
     $$PWD/rebuildatd.cpp \
     $$PWD/routeoffset.cpp \
@@ -35,6 +37,8 @@ HEADERS += \
     $$PWD/joingate.h \
     $$PWD/latencystats.h \
     $$PWD/mediaschedule.h \
+    $$PWD/modeplayhead.h \
+    $$PWD/modeswitch.h \
     $$PWD/monotonic.h \
     $$PWD/pictureglide.h \
     $$PWD/planfloor.h \

@@ -885,6 +885,51 @@ private slots:
         QCOMPARE(lostInNextHello(), 0.0);
     }
 
+    void aGapIsHeldPastSixHundredMs()
+    {
+        // A D of 1 s: block 1's deadline is capture + 1000 - 60 - 10. With 80 blocks (800 ms)
+        // after it in, it is still held for a resend, not concealed: the window is 1.28 s, not
+        // 640 ms (Android 0.9.5-rc6).
+        *m_Delay = 1000 * kMs;
+        start();
+        HELLO(h);
+        *m_Now = capture(80) + 5 * kMs;
+        m_Host->sendBlock(0, capture(0), 0);
+        for (int s = 2; s <= 80; s++) {
+            m_Host->sendBlock(s, capture(s), s * 10);
+        }
+        RECEIVED(1 + 80); // the hello, then blocks 0 and 2..80
+        QCOMPARE(blocks(), 1);
+        QCOMPARE(kinds(), (QStringList{"block"}));
+        m_Host->sendBlock(1, capture(1), 10);
+        AWAIT("all 81", blocks() == 81);
+        const QList<int> first = firstSamples();
+        for (int s = 0; s <= 80; s++) {
+            QCOMPARE(first.value(s), s * 10);
+        }
+        QVERIFY(!kinds().contains("lost"));
+    }
+
+    void aControlCarriesTheHostsMode()
+    {
+        start();
+        HELLO(h);
+        m_Host->send(m_Host->control(0, "{\"mode\":{\"synced\":false,\"atHostNs\":7000,\"jump\":false},"
+                                         "\"prevMode\":{\"synced\":true,\"atHostNs\":0,\"jump\":false}}"));
+        AWAIT("the mode", m_Together->modes().has_value());
+        QVERIFY(!m_Together->modes()->mode.synced);
+        QCOMPARE(m_Together->modes()->mode.atHostNs, qint64(7000));
+        QVERIFY(m_Together->modes()->prev && m_Together->modes()->prev->synced);
+        // A malformed one is ignored; a want-only control leaves it.
+        m_Host->send(m_Host->control(1, "{\"mode\":{\"synced\":\"x\"}}"));
+        m_Host->send(m_Host->control(2, "{\"want\":\"pcm\"}"));
+        RECEIVED(3);
+        QCOMPARE(m_Together->modes()->mode.atHostNs, qint64(7000));
+        // A move without a mode: the host runs no modes now.
+        m_Host->send(m_Host->control(3, kMove300));
+        AWAIT("the mode cleared", !m_Together->modes().has_value());
+    }
+
     void atDAGapIsConcealedByItsDueAsBefore()
     {
         // Not settling: block 1 is concealed at capture + 80 - 60 - 10, as block 2 shows the gap,
@@ -1268,19 +1313,20 @@ private slots:
             m_Host->send(m_Host->seal(m_Host->session(), seq, capture(seq), m_Host->pcm16(base), Format::Opus,
                                       m_Host->key(), 480));
         };
+        // A whole window is 128 blocks (Android 0.9.5-rc6).
         opus(0, 0);
         AWAIT("block 0", blocks() == 1);
-        opus(100, 1000);
-        AWAIT("block 100", blocks() == 2);
+        opus(200, 1000);
+        AWAIT("block 200", blocks() == 2);
         QCOMPARE(events()[1].kind, QString("lost"));
         std::optional<Event> block = lastBlock();
         QVERIFY(block);
-        QCOMPARE(block->capture, capture(100));
+        QCOMPARE(block->capture, capture(200));
         QVERIFY(block->pcm[0] >= 0 && block->pcm[0] <= (1000 << 16) / 480 + 1);
         QCOMPARE(block->pcm[479 * 2], 1479 << 16);
         // A block after it plays as it came.
-        opus(101, 2000);
-        AWAIT("block 101", blocks() == 3);
+        opus(201, 2000);
+        AWAIT("block 201", blocks() == 3);
         QCOMPARE(lastBlock()->pcm[0], 2000 << 16);
     }
 

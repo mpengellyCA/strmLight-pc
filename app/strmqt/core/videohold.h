@@ -70,6 +70,11 @@ public:
     // jump. Worked out once per frame (the glide steps by frame), so asking
     // again for one of the last few gives the same.
     std::optional<qint64> dueNs(qint64 rtpNs, qint64 nowNs);
+    // Whether the queue, from the frame stamped headRtpNs to the newest
+    // (newestRtpNs), goes to the decoder at once: a switch of the host's from
+    // synced to instant (PictureGlide::releaseQueued). Released, those frames
+    // have no due from then, so they are not held again once decoded.
+    bool releaseQueued(qint64 headRtpNs, qint64 newestRtpNs, qint64 nowNs);
     // When a frame due at dueNs goes to the decoder.
     static qint64 releaseAtNs(qint64 dueNs) { return dueNs - kLeadNs; }
     // The sound plays at D but the picture's base is not known yet: a frame
@@ -90,6 +95,11 @@ private:
     // asked for again is given the delay as it stands), and stop() called.
     qint64 m_LastSteppedNs = std::numeric_limits<qint64>::min();
     bool m_Stopped = false;
+    // An instant frame was shown since the last synced one
+    // (PictureGlide::shownInstant), and the newest frame released by a
+    // switch to instant (none before). Under m_Lock.
+    bool m_ShownInstant = false;
+    qint64 m_ReleasedThroughRtpNs = std::numeric_limits<qint64>::min();
     std::deque<std::pair<qint64, std::optional<qint64>>> m_Dues;
     static constexpr size_t kDuesKept = 16;
 

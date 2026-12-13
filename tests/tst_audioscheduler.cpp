@@ -372,6 +372,67 @@ class AudioSchedulerTest : public QObject
         m_Scheduler->setSink(m_Sink.get());
     }
 
+    // Frames heard from local time `from` to `to` captured (host time) before `markHost`.
+    int heardBefore(qint64 markHost, qint64 from, qint64 to)
+    {
+        int count = 0;
+        for (const FakeSink::Heard& h : m_Sink->heard()) {
+            if (h.at < from || h.at > to || h.value <= 0 || h.value >= 1) {
+                continue;
+            }
+            const qint64 frame = std::llround(double(h.value) * kHostScale) - 1;
+            if (hostCapture(frame / 480) + (frame % 480) * S / RATE < markHost) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    // Instant until `mark` (host), then synced with `jump`; the frames heard checked after it.
+    void switchBackToSynced(bool jump)
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(4 * S);
+        QVERIFY(!m_Scheduler->playingAtD());
+        const qint64 mark = 5 * S + H;
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{true, mark, jump}, ModeSwitch{false, 0, false}));
+        runUntil(9 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+    }
+
+    // The host capture time between frame n and n + 1 of pictureFrames (its frames are seen
+    // 3 ms after their capture there, so half a frame on is clear of both).
+    qint64 betweenFrames(int n) const { return kBaseHost - 2 * S + qint64(n) * 1500 * S / 90'000 + 8 * MS; }
+
+    // On D (gliding onto it from the first frame), instant from frame 300 to 600, then synced
+    // with `jump`, each switch told as the host does, before its frames; the dues of 900 frames.
+    std::vector<std::pair<qint64, std::optional<qint64>>> pictureBackToSynced(bool jump)
+    {
+        hostSoundAtD();
+        m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(300), false}, ModeSwitch{true, 0, false});
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 450);
+        m_Together->setModeFromStream(ModeSwitch{true, betweenFrames(600), jump},
+                                      ModeSwitch{false, betweenFrames(300), false});
+        auto more = pictureFrames(hold, 900, 450);
+        dues.insert(dues.end(), more.begin(), more.end());
+        return dues;
+    }
+
+    void hostSoundAtD()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Scheduler->onHostSound() && m_Scheduler->playingAtD());
+    }
+
 private slots:
     void initTestCase() { m_Identity = TestIdentity::make("StrmQt"); }
 
@@ -1016,12 +1077,12 @@ private slots:
     // 60 fps from a 90 kHz clock that began 2 s before the host's base, each
     // frame 3 ms on its way, every 7th 4 ms more: arrived, then each asked
     // for in turn, as the queue does. Returns {captured, due} per frame.
-    std::vector<std::pair<qint64, std::optional<qint64>>> pictureFrames(VideoHold& hold, int count)
+    std::vector<std::pair<qint64, std::optional<qint64>>> pictureFrames(VideoHold& hold, int count, int first = 0)
     {
         const qint64 videoBase = kBaseHost - 2 * S;
         qint64 now = 0;
         std::vector<std::pair<qint64, qint64>> frames; // rtpNs, captured on the host
-        for (int n = 0; n < count; n++) {
+        for (int n = first; n < count; n++) {
             uint32_t rtp = uint32_t(qint64(n) * 1500);
             qint64 captured = videoBase + qint64(n) * 1500 * S / 90'000;
             now = captured - H + 3 * MS + (n % 7 == 3 ? 4 * MS : 0);
@@ -1126,6 +1187,93 @@ private slots:
         const qint64 frameNs = 1500 * S / 90'000;
         QVERIFY2(std::abs(*next - *dues.back().second - frameNs) <= std::llround(frameNs * 0.045) + 10'000,
                  qPrintable(QString::number(*next - *dues.back().second - frameNs)));
+    }
+
+    // --- The picture under the host's instant/synced switches (Android 0.9.5-rc6) ---
+
+    // At D on the host's own sound: the picture's modes are the sound's.
+    void anInstantFrameIsShownAtOnce()
+    {
+        hostSoundAtD();
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(700), false}, ModeSwitch{true, 0, false}));
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 900);
+        // Synced before the mark: on D as today.
+        for (int n = 600; n <= 700; n++) {
+            QVERIFY(dues[size_t(n)].second);
+            NEAR(*dues[size_t(n)].second, dues[size_t(n)].first + 3 * MS + 300 * MS - H, 1000);
+        }
+        // From it, at once: no glide down.
+        for (int n = 701; n < 900; n++) {
+            QVERIFY2(!dues[size_t(n)].second, qPrintable(QString::number(n)));
+        }
+    }
+
+    void aSwitchToSyncedThatSaysJumpPutsThePictureOnDAtOnce()
+    {
+        auto dues = pictureBackToSynced(true);
+        // Gliding onto D before the instant switch (some 200 ms on by frame 300), then at once.
+        QVERIFY(dues[300].second);
+        QVERIFY(*dues[300].second > dues[300].first + 3 * MS + 150 * MS - H);
+        QVERIFY(!dues[301].second);
+        QVERIFY(!dues[450].second);
+        for (int n = 601; n < 900; n++) {
+            QVERIFY2(dues[size_t(n)].second, qPrintable(QString::number(n)));
+            NEAR(*dues[size_t(n)].second, dues[size_t(n)].first + 3 * MS + 300 * MS - H, 1000);
+        }
+    }
+
+    void aSwitchToSyncedThatSaysEaseGlidesThePicture()
+    {
+        auto dues = pictureBackToSynced(false);
+        // Glided on from 0, where the instant frames left it, at 4.5 %: well under D.
+        QVERIFY(dues[620].second);
+        QVERIFY(*dues[620].second < dues[620].first + 3 * MS + 50 * MS - H);
+    }
+
+    void aPictureWhoseSoundPassesThroughDoesNotJump()
+    {
+        m_Together->setSoundPassing(true);
+        auto dues = pictureBackToSynced(true);
+        QVERIFY(dues[620].second);
+        QVERIFY(*dues[620].second < dues[620].first + 3 * MS + 50 * MS - H);
+    }
+
+    void aSwitchToInstantReleasesTheQueuedPicture()
+    {
+        hostSoundAtD();
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 120);
+        const qint64 now = kBaseHost - H;
+        const auto rtp = [](int n) { return MediaSchedule::videoNs(qint64(n) * 1500); };
+        QVERIFY(dues[100].second);
+        // No modes: nothing released.
+        QVERIFY(!hold.releaseQueued(rtp(100), rtp(119), now));
+        m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(110), false}, ModeSwitch{true, 0, false});
+        // The head before the mark and the newest after it: the queue goes at once, and is not
+        // held again once decoded (the frames asked for again have no due).
+        QVERIFY(!hold.releaseQueued(rtp(100), rtp(110), now));
+        QVERIFY(hold.releaseQueued(rtp(100), rtp(119), now));
+        QVERIFY(!hold.dueNs(rtp(100), now));
+        QVERIFY(!hold.dueNs(rtp(105), now));
+        QVERIFY(!hold.dueNs(rtp(119), now));
+    }
+
+    void onMoonlightsSoundThePictureKeepsToItsSound()
+    {
+        // The host's modes are its own sound's: with Moonlight's playing at D, the picture stays
+        // on D with it, not instant D ahead of it.
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        QVERIFY(!m_Scheduler->onHostSound() && m_Scheduler->playingAtD());
+        m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 900);
+        for (int n = 600; n < 900; n++) {
+            QVERIFY2(dues[size_t(n)].second, qPrintable(QString::number(n)));
+            NEAR(*dues[size_t(n)].second, dues[size_t(n)].first + 3 * MS + 300 * MS - H, 1000);
+        }
+        QVERIFY(!hold.releaseQueued(MediaSchedule::videoNs(0), MediaSchedule::videoNs(899 * 1500), kBaseHost - H));
     }
 
     void aStoppedPictureSaysNothingOfItself()
@@ -1263,6 +1411,88 @@ private slots:
         auto [moonWorst, moonCount] = worstOff(*m_Sink, kEased + 2 * S, 300);
         Q_UNUSED(moonWorst);
         QCOMPARE(moonCount, 0);
+    }
+
+    // --- The host's instant/synced switches (Android 0.9.5-rc6) ---
+
+    void atDASwitchToInstantCutsAtTheMark()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(kEased + 4 * S);
+        QVERIFY(m_Scheduler->playingAtD());
+        const qint64 mark = kEased + 5 * S + H;
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, mark, false}, ModeSwitch{true, 0, false}));
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(!m_Scheduler->playingAtD());
+        QCOMPARE(m_Host->delayNs(), 0LL);
+        // Cut when the mark's block comes, not D after it: what was due at D before the mark is
+        // let go, and from the mark it is heard as soon as it can. What the sink already held
+        // (aheadMs 60, a packet, its 20 ms) and the 20 ms fade are heard out first.
+        const qint64 cut = mark - H + kFastest;
+        const qint64 heardOut = cut + 120 * MS;
+        QVERIFY(heardBefore(mark, cut, heardOut) > 0);
+        QCOMPARE(heardBefore(mark, heardOut, kEased + 8 * S), 0);
+        auto [worst, count] = worstHostOff(*m_Sink, heardOut, 0);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 100 * MS, qPrintable(QString("heard %1 ms after capture").arg(worst / 1e6)));
+        // At D right up to the cut (the few ms the ease's end leaves still being trimmed out).
+        auto [atD, atDCount] = worstHostOff(*m_Sink, kEased + 4 * S, 300, cut);
+        QVERIFY(atDCount > 30'000);
+        QVERIFY2(atD < 5 * MS, qPrintable(QString("%1 ms off D").arg(atD / 1e6)));
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+    }
+
+    void instantPlaysAsSoonAsItCanUnderAGroupAtD()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(4 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(!m_Scheduler->playingAtD());
+        QCOMPARE(m_Host->delayNs(), 0LL);
+        auto [worst, count] = worstHostOff(*m_Sink, 2 * S, 0);
+        QVERIFY(count > 50'000);
+        QVERIFY2(worst < 100 * MS, qPrintable(QString("heard %1 ms after capture").arg(worst / 1e6)));
+    }
+
+    void modesAreTheHostsSoundsOnly()
+    {
+        // Moonlight's own sound is not the host's to switch: it stays at D, the host's blocks
+        // coming (not playing) and instant from the start.
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt));
+        m_HostFrom = 0;
+        runUntil(kEased + 2 * S);
+        QVERIFY(!m_Scheduler->onHostSound());
+        QVERIFY(m_Scheduler->playingAtD());
+    }
+
+    void aSwitchToSyncedThatSaysJumpGoesOntoDAtOnce()
+    {
+        switchBackToSynced(true);
+        // The mark's block is due at its capture plus D: on the line from there, no ease.
+        const qint64 due = 5 * S + 300 * MS;
+        auto [worst, count] = worstHostOff(*m_Sink, due + 50 * MS, 300);
+        QVERIFY(count > 150'000);
+        QVERIFY2(worst < 3 * MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+    }
+
+    void aSwitchToSyncedThatSaysEaseEasesOntoD()
+    {
+        switchBackToSynced(false);
+        // From where it was heard instant, at the glide rate: a second on it is still far off D.
+        auto [worst, count] = worstHostOff(*m_Sink, 6 * S, 300, 7 * S);
+        QVERIFY(count > 30'000);
+        QVERIFY2(worst > 100 * MS, qPrintable(QString("%1 ms off D").arg(worst / 1e6)));
     }
 
     void aDriftingSinkIsTrimmedNotNudged()

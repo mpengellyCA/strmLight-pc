@@ -2,6 +2,7 @@
 
 #include "capturehelpers.h"
 #include "hostsound.h"
+#include "modeplayhead.h"
 #include "playtogether.h"
 #include "presentedaudiosink.h"
 
@@ -195,6 +196,36 @@ std::unique_ptr<AudioScheduler::Packet> AudioScheduler::takeHost()
 void AudioScheduler::switchSource(bool toHost)
 {
     qInfo() << "StrmQt audio:" << (toHost ? "the host's own sound plays" : "Moonlight's sound plays");
+    fadeOut();
+    if (m_OnStrm.load()) {
+        m_Host->clear();
+    }
+    else {
+        std::lock_guard<std::mutex> lock(m_QueueLock);
+        m_Queue.clear();
+    }
+    m_OnStrm = toHost;
+    m_FromInstant = false;
+    if (m_Host) {
+        m_Host->forgetPrevious();
+    }
+    m_AsSoonSamples = 0;
+    m_SmoothedErrorNs = 0;
+    m_Resync = true;
+    m_TrimmedLast = false;
+}
+
+void AudioScheduler::cutToInstant(qint64 markNs)
+{
+    fadeOut();
+    const int dropped = m_Host->dropBefore(markNs);
+    qInfo() << "StrmQt audio: instant from the host's mark," << dropped << "blocks before it let go";
+    m_SmoothedErrorNs = 0;
+    m_TrimmedLast = false;
+}
+
+void AudioScheduler::fadeOut()
+{
     endStretch();
     const int fadeFrames = CaptureSchedule::crossfadeFrames(m_Rate, kCrossfadeMs, kFadeMaxFrames);
     // The old source's next frames, to fade out under the new one.
@@ -222,21 +253,6 @@ void AudioScheduler::switchSource(bool toHost)
     }
     m_Fade.start(m_Faded.data(), tail, channels, fadeFrames);
     m_Packet.reset();
-    if (m_OnStrm.load()) {
-        m_Host->clear();
-    }
-    else {
-        std::lock_guard<std::mutex> lock(m_QueueLock);
-        m_Queue.clear();
-    }
-    m_OnStrm = toHost;
-    if (m_Host) {
-        m_Host->forgetPrevious();
-    }
-    m_AsSoonSamples = 0;
-    m_SmoothedErrorNs = 0;
-    m_Resync = true;
-    m_TrimmedLast = false;
 }
 
 void AudioScheduler::publishDelay(qint64 delayNs)
@@ -308,6 +324,7 @@ int AudioScheduler::pump()
         // Nothing is heard: the receiver is not told it settles, nor the host
         // a mode of a sound that is not playing.
         publishSettling(false);
+        m_Together->setModesApply(false);
         m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
         return 5;
     }
@@ -343,19 +360,43 @@ int AudioScheduler::pump()
         // afresh, as its lost blocks are, not on from the last.
         m_PastDue = 0;
         m_Jumps = 0;
+        m_FromInstant = false;
     }
     // The host's own sound while it plays; Moonlight's otherwise.
     bool useHost = m_Host && m_Host->playing();
     if (useHost != m_OnStrm.load()) {
         switchSource(useHost);
     }
+    // The host's switches are its own sound's: the picture follows them only
+    // while that is what is heard.
+    m_Together->setModesApply(m_OnStrm.load());
     if (m_Host) {
         m_Host->setReportWindowS(tunables.reportWindowS);
     }
 
+    // The host's instant/synced switches, the pair read once (none: today's).
+    // At D by the newest block, so a cut lands at the mark, not D after it;
+    // else by the head. Moonlight's own sound is not the host's to switch.
+    const std::optional<ModeSwitch::Pair> modes = m_OnStrm.load() ? m_Together->modes() : std::nullopt;
+    ModePlayhead::Action modeAction = ModePlayhead::Action::Stay;
+    bool instant = false;
+    if (modes) {
+        const qint64 ns = ModePlayhead::decisionNs(
+                m_PlayingAtD,
+                m_Packet ? CaptureSchedule::hostNs(m_Packet->captureNs, m_Frame, m_Packet->rate) : m_Host->peekCaptureNs(),
+                m_Host->newestCaptureNs());
+        if (ns != ModeSwitch::kNone) {
+            instant = ModeSwitch::instantAt(modes, ns);
+            modeAction = ModePlayhead::next(true, m_PlayingAtD, instant, ModePlayhead::jumpAt(modes, ns));
+        }
+        if (modeAction == ModePlayhead::Action::CutToInstant) {
+            cutToInstant(ModePlayhead::cutMarkNs(modes, ns));
+        }
+    }
     // At D while D > 0, and while a move to 0 brings a player playing at D
-    // down to its floor.
-    bool wantScheduled = move.toMs() > 0 || (move.fromMs() > 0 && m_PlayingAtD && !m_ReachedAsSoon);
+    // down to its floor; never while the host's sound is instant.
+    bool wantScheduled
+            = !instant && (move.toMs() > 0 || (move.fromMs() > 0 && m_PlayingAtD && !m_ReachedAsSoon));
     // Never more than aheadMs ahead of what the output has taken, before it
     // begins too (PipeWire takes from the first cycle; a full second of
     // silence written before it would be a second late).
@@ -415,10 +456,13 @@ int AudioScheduler::pump()
     }
     else if (!m_PlayingAtD && atD) {
         m_EnteringD = true;
+        // The only place a switch's jump applies: as this player comes onto D.
+        m_EnterByJump = ModePlayhead::jumpEntry(modeAction, m_FromInstant);
         m_PlayedAtD = false;
     }
     m_WaitingAtD = waiting;
     m_PlayingAtD = atD;
+    m_FromInstant = ModePlayhead::fromInstant(modes.has_value(), m_FromInstant, instant, wantScheduled, atD);
     m_PlayingAtDShown = atD;
     if (atD) {
         // At D the picture follows D (the plan), not this.
@@ -482,7 +526,15 @@ int AudioScheduler::pump()
         // rather than wait, muted, and jump to it.
         m_Gate.decide(false);
     }
-    if (m_EnteringD) {
+    if (m_EnteringD && m_EnterByJump) {
+        // Onto the line at once: the resync writes silence up to this block's due.
+        m_EnteringD = false;
+        m_Ease.reset();
+        m_Resync = true;
+        qInfo() << "StrmQt audio: onto D at once (the host's switch to synced)";
+        publishPlan(prev, move, true);
+    }
+    else if (m_EnteringD) {
         // From where it was heard (as soon as it can) onto the line, at the
         // glide rate: its smoothed as-soon delay, else where this packet would
         // be heard written now, as soon as it can.
@@ -1016,6 +1068,8 @@ void AudioScheduler::stop()
     if (m_Plan) {
         m_Together->clearPlan(m_Plan);
     }
+    m_Together->setSoundPassing(false);
+    m_Together->setModesApply(false);
     m_Together->setLipSyncNs(0);
     m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
 }

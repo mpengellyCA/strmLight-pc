@@ -151,6 +151,38 @@ private slots:
         QVERIFY(!m_Sound->takeNewSession());
     }
 
+    void theWriterSeesTheQueuesEndsAndCutsAtAMark()
+    {
+        auto sessions = std::make_shared<std::atomic<int>>(1);
+        m_Sound->setReceiver({[] { return true; }, [] { return false; }, [] { return QString("playing"); },
+                              [sessions] { return sessions->load(); }});
+        m_Sound->setAccepting(true);
+        QCOMPARE(m_Sound->peekCaptureNs(), CaptureSchedule::kNoCapture);
+        QCOMPARE(m_Sound->newestCaptureNs(), CaptureSchedule::kNoCapture);
+        int32_t pcm[] = {0, 0, 0, 0};
+        for (qint64 c = 10; c <= 50; c += 10) {
+            m_Sound->block(c, pcm, 2, 48000, 2, 16, 9);
+        }
+        QCOMPARE(m_Sound->peekCaptureNs(), 10LL);
+        QCOMPARE(m_Sound->newestCaptureNs(), 50LL);
+        // A cut to 30: the blocks before it go, 30 itself stays.
+        QCOMPARE(m_Sound->dropBefore(30), 2);
+        QCOMPARE(m_Sound->peekCaptureNs(), 30LL);
+        QCOMPARE(m_Sound->size(), 3);
+        // A mark past everything queued drops it all.
+        QCOMPARE(m_Sound->dropBefore(1000), 3);
+        QCOMPARE(m_Sound->peekCaptureNs(), CaptureSchedule::kNoCapture);
+        QCOMPARE(m_Sound->newestCaptureNs(), 50LL);
+        // Cleared, or a new session: no newest.
+        m_Sound->clear();
+        QCOMPARE(m_Sound->newestCaptureNs(), CaptureSchedule::kNoCapture);
+        m_Sound->block(60, pcm, 2, 48000, 2, 16, 9);
+        QCOMPARE(m_Sound->newestCaptureNs(), 60LL);
+        *sessions = 2;
+        m_Sound->lost(70, 480);
+        QCOMPARE(m_Sound->newestCaptureNs(), CaptureSchedule::kNoCapture);
+    }
+
     void itSaysTheWriterIsSettlingOnlyWhileItTakesBlocks()
     {
         QVERIFY(!m_Sound->settling());

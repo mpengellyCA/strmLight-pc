@@ -141,6 +141,8 @@ void HostSound::countSession()
         m_CountedSession = s;
         m_LostBlocks = 0;
         m_JoinDiscards = 0;
+        // Nor is the newest block of the last session this one's.
+        m_NewestCaptureNs = CaptureSchedule::kNoCapture;
     }
 }
 
@@ -169,6 +171,24 @@ void HostSound::clear()
 {
     std::lock_guard<std::mutex> lock(m_Lock);
     m_Queue.clear();
+    m_NewestCaptureNs = CaptureSchedule::kNoCapture;
+}
+
+qint64 HostSound::peekCaptureNs() const
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    return m_Queue.empty() ? CaptureSchedule::kNoCapture : m_Queue.front()->captureNs;
+}
+
+int HostSound::dropBefore(qint64 captureNs)
+{
+    std::lock_guard<std::mutex> lock(m_Lock);
+    int dropped = 0;
+    while (!m_Queue.empty() && m_Queue.front()->captureNs < captureNs) {
+        m_Queue.pop_front();
+        dropped++;
+    }
+    return dropped;
 }
 
 int HostSound::size() const
