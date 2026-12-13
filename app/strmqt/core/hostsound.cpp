@@ -55,6 +55,11 @@ QString HostSound::status() const
     return status ? status() : QStringLiteral("Moonlight's sound (StrmQt's sound did not start)");
 }
 
+QString HostSound::countsLine(int lost, int discarded, int pastDue)
+{
+    return QStringLiteral("%1 lost, %2 discarded joining, %3 past due").arg(lost).arg(discarded).arg(pastDue);
+}
+
 void HostSound::setAccepting(bool on)
 {
     m_Accepting = on;

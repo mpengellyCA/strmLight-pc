@@ -62,6 +62,9 @@ public:
     // The receiver has neither played nor fallen back yet: a joiner waits for it.
     bool starting() const;
     QString status() const;
+    // The overlay's line of this session's counts: blocks lost (concealed),
+    // discarded while it joined, and dropped past due by the writer.
+    static QString countsLine(int lost, int discarded, int pastDue);
 
     // Blocks are queued only while a writer takes them; off clears the
     // queue and the delay.

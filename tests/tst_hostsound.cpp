@@ -123,6 +123,12 @@ private slots:
         QCOMPARE(m_Sound->poll()->captureNs, 50 * kMs);
     }
 
+    void theOverlaySaysWhatWasLostDiscardedAndPastDue()
+    {
+        QCOMPARE(HostSound::countsLine(3, 12, 1), QString("3 lost, 12 discarded joining, 1 past due"));
+        QCOMPARE(HostSound::countsLine(0, 0, 0), QString("0 lost, 0 discarded joining, 0 past due"));
+    }
+
     void theCountsAreEachSessionsOwn()
     {
         auto sessions = std::make_shared<std::atomic<int>>(1);

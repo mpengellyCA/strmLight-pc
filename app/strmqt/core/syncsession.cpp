@@ -274,6 +274,12 @@ QString SyncSession::overlayLines() const
         std::lock_guard<std::mutex> lock(m_Lock);
         if (m_HostSound) {
             sound = QStringLiteral("Sound: ") + m_HostSound->status() + QLatin1Char('\n');
+            if (audio && audio->onHostSound()) {
+                sound += QStringLiteral("Blocks: ")
+                         + HostSound::countsLine(m_HostSound->lostBlocks(), m_HostSound->joinDiscards(),
+                                                 audio->pastDue())
+                         + QLatin1Char('\n');
+            }
         }
     }
     return together + QLatin1Char('\n') + clock + QLatin1Char('\n') + sound;
