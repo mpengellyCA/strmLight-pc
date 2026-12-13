@@ -55,6 +55,7 @@ QJsonObject avVectors()
 // Play together's reports and answers (POST /api/strmlight/sync, v2) and this
 // player's settings on the host, against the stand-in StrmQt. Ported from
 // PlayTogetherTest.java under the same names.
+
 class PlayTogetherTest : public QObject
 {
     Q_OBJECT
@@ -317,6 +318,88 @@ private slots:
         advanceMs(2'000);
         m_Together->tick();
         QVERIFY(!m_Together->target());
+    }
+
+    void anOlderModeSwitchIsIgnored()
+    {
+        ModeSwitch synced{true, 100, false};
+        ModeSwitch instant{false, 5'000, false};
+        QVERIFY(!m_Together->modes());
+        QVERIFY(m_Together->setModeFromStream(instant, synced));
+        QCOMPARE(m_Together->modes()->prev, std::optional<ModeSwitch>(synced));
+        QVERIFY(!m_Together->setModeFromStream(ModeSwitch{false, 5'000, false}, std::nullopt));
+        QVERIFY(!m_Together->setModeFromStream(ModeSwitch{true, 4'000, true}, std::nullopt));
+        QVERIFY(!m_Together->setModeFromStream(std::nullopt, std::nullopt));
+        QCOMPARE(m_Together->modes()->mode, instant);
+        QCOMPARE(m_Together->modes()->prev, std::optional<ModeSwitch>(synced));
+        ModeSwitch back{true, 9'000, true};
+        QVERIFY(m_Together->setModeFromStream(back, instant));
+        QCOMPARE(m_Together->modes()->mode, back);
+        // An answer that carries a mode feeds it; one without has none.
+        auto a = PlayTogether::answer("{\"delayMs\":0,\"mode\":{\"synced\":false,\"atHostNs\":\"12000\"},"
+                                      "\"prevMode\":{\"synced\":true,\"atHostNs\":9000}}");
+        QVERIFY(a && a->mode && a->prevMode);
+        QVERIFY(!a->mode->synced);
+        QCOMPARE(a->mode->atHostNs, qint64(12'000));
+        QCOMPARE(a->prevMode->atHostNs, qint64(9'000));
+        QVERIFY(!PlayTogether::answer("{\"delayMs\":0}")->mode);
+    }
+
+    void clearingModesDropsTheWholePair()
+    {
+        m_Together->setModeFromStream(ModeSwitch{false, 5, false}, ModeSwitch{true, 0, false});
+        m_Together->clearModes();
+        QVERIFY(!m_Together->modes());
+        // Anything is newer than nothing.
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{true, 1, false}, std::nullopt));
+    }
+
+    void theReportSaysItPlaysModes()
+    {
+        m_Server->setSyncAnswer("{\"delayMs\":0}");
+        QVERIFY(m_Together->tick());
+        QVERIFY2(m_Server->syncBodies().value(0).contains("\"modes\":1"), qPrintable(m_Server->syncBodies().value(0)));
+    }
+
+    void theHostsModesLastOnlyWhileItSendsThem()
+    {
+        const QByteArray withMode = "{\"delayMs\":0,\"mode\":{\"synced\":false,\"atHostNs\":7000,\"jump\":false},"
+                                    "\"prevMode\":{\"synced\":true,\"atHostNs\":0}}";
+        m_Server->setSyncAnswer(withMode);
+        QVERIFY(m_Together->tick());
+        QVERIFY(m_Together->modes());
+        QCOMPARE(m_Together->modes()->mode.atHostNs, qint64(7000));
+        // The host puts the mode in every answer while it runs modes: none means it does not.
+        m_Server->setSyncAnswer("{\"delayMs\":0}");
+        QVERIFY(m_Together->tick());
+        QVERIFY(!m_Together->modes());
+        // A host that no longer knows the endpoint (404).
+        m_Server->setSyncAnswer(withMode);
+        m_Together->tick();
+        QVERIFY(m_Together->modes());
+        m_Server->noSync = true;
+        m_Together->tick();
+        QVERIFY(!m_Together->modes());
+        m_Server->noSync = false;
+        // Answers that cannot be read: kept for a while, then let go.
+        m_Server->setSyncAnswer(withMode);
+        m_Together->tick();
+        m_Server->setSyncAnswer("not json");
+        advanceMs(29'000);
+        m_Together->tick();
+        QVERIFY(m_Together->modes());
+        advanceMs(2'000);
+        m_Together->tick();
+        QVERIFY(!m_Together->modes());
+    }
+
+    void soundPassingIsTheWritersSay()
+    {
+        QVERIFY(!m_Together->soundPassing());
+        m_Together->setSoundPassing(true);
+        QVERIFY(m_Together->soundPassing());
+        m_Together->setSoundPassing(false);
+        QVERIFY(!m_Together->soundPassing());
     }
 
     void aTvSwitchedOffHoldsZero()

@@ -841,6 +841,23 @@ void StrmQtAudio::control(const QByteArray& json, qint64 now)
     if (move && together) {
         together->setMoveFromStream(move, prev);
     }
+    // The host's instant/synced switches (rc6); a move without a mode: the
+    // host runs no modes now.
+    std::optional<ModeSwitch> mode, prevMode;
+    if (c.value("mode").isObject()) {
+        mode = ModeSwitch::fromJson(c.value("mode").toObject());
+    }
+    if (c.value("prevMode").isObject()) {
+        prevMode = ModeSwitch::fromJson(c.value("prevMode").toObject());
+    }
+    if (together) {
+        if (mode) {
+            together->setModeFromStream(mode, prevMode);
+        }
+        else if (move) {
+            together->clearModes();
+        }
+    }
     // The host's calibration chirps, held in the host's time.
     if (c.value("chirps").isObject()) {
         const QJsonObject m = c.value("chirps").toObject();

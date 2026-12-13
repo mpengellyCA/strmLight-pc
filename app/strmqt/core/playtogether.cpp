@@ -201,6 +201,7 @@ bool PlayTogether::tickHere()
         QMutexLocker lock(&m_Lock);
         m_Prev.reset();
         m_Move = DelayMove::hold(0);
+        m_Modes.reset();
         m_Target.reset();
         return false;
     }
@@ -220,6 +221,14 @@ bool PlayTogether::tickHere()
             // and no move: that is hold(0).
             m_Prev = a->prev;
             m_Move = a->move;
+            // The host puts the mode in every answer while it runs modes:
+            // none means it does not.
+            if (a->mode) {
+                takeModeLocked(a->mode, a->prevMode);
+            }
+            else {
+                m_Modes.reset();
+            }
             m_Tvs = a->tvs;
             m_Synced = a->synced;
             m_Playing = a->playing;
@@ -233,6 +242,7 @@ bool PlayTogether::tickHere()
         } else if (m_ClockNs() - m_AnsweredAtNs > kKeepMs * 1'000'000LL) {
             m_Prev.reset();
             m_Move = DelayMove::hold(0);
+            m_Modes.reset();
             m_Target.reset();
         }
     }
@@ -299,6 +309,12 @@ std::optional<PlayTogether::Answer> PlayTogether::answer(const QByteArray& body)
     if (a.value("prev").isObject()) {
         answer.prev = moveOf(a.value("prev"));
     }
+    if (a.value("mode").isObject()) {
+        answer.mode = ModeSwitch::fromJson(a.value("mode").toObject());
+    }
+    if (a.value("prevMode").isObject()) {
+        answer.prevMode = ModeSwitch::fromJson(a.value("prevMode").toObject());
+    }
     QJsonValue tvs = a.value("tvs");
     answer.tvs = tvs.isDouble() ? int(tvs.toDouble()) : 0;
     answer.synced = a.value("synced") != QJsonValue(false);
@@ -330,6 +346,9 @@ QByteArray PlayTogether::reportJson() const
     }
     b += ",\"route\":" + Json::quote(currentRoute());
     b += QByteArray(",\"held\":") + ((r ? r->held : m_Held) ? "true" : "false");
+    // This player plays the host's instant/synced modes (rc6): the host runs
+    // them only while every player in the group says so.
+    b += ",\"modes\":1";
     if (!m_AvMode.isEmpty()) {
         Av av;
         av.mode = m_AvMode;
@@ -552,6 +571,33 @@ bool PlayTogether::setMoveFromStream(const std::optional<DelayMove>& next, const
     m_Prev = before;
     m_Move = *next;
     return true;
+}
+
+std::optional<ModeSwitch::Pair> PlayTogether::modes() const
+{
+    QMutexLocker lock(&m_Lock);
+    return m_Modes;
+}
+
+bool PlayTogether::takeModeLocked(const std::optional<ModeSwitch>& next, const std::optional<ModeSwitch>& before)
+{
+    if (!next || (m_Modes && (next->atHostNs < m_Modes->mode.atHostNs || *next == m_Modes->mode))) {
+        return false;
+    }
+    m_Modes = ModeSwitch::Pair{before, *next};
+    return true;
+}
+
+bool PlayTogether::setModeFromStream(const std::optional<ModeSwitch>& next, const std::optional<ModeSwitch>& before)
+{
+    QMutexLocker lock(&m_Lock);
+    return takeModeLocked(next, before);
+}
+
+void PlayTogether::clearModes()
+{
+    QMutexLocker lock(&m_Lock);
+    m_Modes.reset();
 }
 
 std::shared_ptr<const GlidePlan> PlayTogether::plan() const

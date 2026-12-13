@@ -1,6 +1,7 @@
 #pragma once
 
 #include "delaymove.h"
+#include "modeswitch.h"
 #include "glideplan.h"
 #include "serialexecutor.h"
 #include "synctunables.h"
@@ -108,6 +109,10 @@ public:
         // The move in force before move.atHostNs; unset when the answer
         // carried none.
         std::optional<DelayMove> prev;
+        // The host's mode switch and the one before it; unset when the
+        // answer carried none.
+        std::optional<ModeSwitch> mode;
+        std::optional<ModeSwitch> prevMode;
         int tvs = 0;
         bool synced = true;
         bool playing = false;
@@ -227,6 +232,20 @@ public:
     // older than the move held and differs from it; whether it was.
     bool setMoveFromStream(const std::optional<DelayMove>& next, const std::optional<DelayMove>& before);
 
+    // The host's instant/synced switches, read whole; unset when it sent none
+    // (an older host, or a group with a player that cannot play them).
+    std::optional<ModeSwitch::Pair> modes() const;
+    // A mode switch from the host's control or answer. Taken only when it is
+    // not older than the one held and differs from it; whether it was.
+    bool setModeFromStream(const std::optional<ModeSwitch>& next, const std::optional<ModeSwitch>& before);
+    // The host sent a move without a mode: it runs no modes now.
+    void clearModes();
+    // Whether this player's sound passes through on an output of its own, so
+    // the PCM writer's plan is not what is heard (the picture does not jump
+    // on it). The PC has no passthrough yet: its writer only clears it.
+    bool soundPassing() const { return m_SoundPassing.load(); }
+    void setSoundPassing(bool passing) { m_SoundPassing = passing; }
+
     // The plan the audio writer follows, for the picture to follow too.
     std::shared_ptr<const GlidePlan> plan() const;
     void setPlan(std::shared_ptr<const GlidePlan> plan);
@@ -261,6 +280,10 @@ private:
     double m_VideoLatencyMs = -1;
     DelayMove m_Move = DelayMove::hold(0);
     std::optional<DelayMove> m_Prev;
+    std::optional<ModeSwitch::Pair> m_Modes;
+    // m_Lock held.
+    bool takeModeLocked(const std::optional<ModeSwitch>& next, const std::optional<ModeSwitch>& before);
+    std::atomic<bool> m_SoundPassing{false};
     std::shared_ptr<const GlidePlan> m_Plan;
     SyncTunables m_Tunables;
     std::optional<Settings> m_Settings;

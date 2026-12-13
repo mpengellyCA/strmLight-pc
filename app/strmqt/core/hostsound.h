@@ -85,6 +85,14 @@ public:
 
     // The writer's.
     std::unique_ptr<Block> poll();
+    // Writer: the capture time of the block poll() gives next, kNoCapture for none.
+    qint64 peekCaptureNs() const;
+    // Writer: the capture time of the newest block queued; kNoCapture before
+    // any, after clear(), and in a new session.
+    qint64 newestCaptureNs() const { return m_NewestCaptureNs.load(); }
+    // Writer: the blocks captured before captureNs let go (a cut to that
+    // mark); how many.
+    int dropBefore(qint64 captureNs);
     void clear();
     int size() const;
     int lostBlocks() const { return m_LostBlocks.load(); }

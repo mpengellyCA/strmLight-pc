@@ -3,7 +3,7 @@
 // StrmQt fork: the receiver for the StrmQt host's own sound (UDP 8340; see
 // strmqt-protocol spec/audio-stream.md). It subscribes over HTTPS, keeps the
 // session alive with hellos from the socket the sound arrives on (the host
-// learns this player's address from them), reorders within a 64-block
+// learns this player's address from them), reorders within a 128-block
 // window, asks again (NACK) for what is missing while a resend can still be
 // in time, decodes, conceals what never comes, mixes the host's calibration
 // chirps, and hands blocks in seq order to a Sink. It takes the host's
@@ -144,7 +144,9 @@ public:
     static constexpr int kNackWaitMs = 5;
     static constexpr int kNackAgainMs = 30;
     static constexpr int kNoDelayConcealMs = 40;
-    static constexpr int kWindow = 64;
+    // Blocks held for reordering and resends (a power of 2, for the slot
+    // mask): 1.28 s of 10 ms blocks (Android 0.9.5-rc6).
+    static constexpr int kWindow = 128;
 
     // The subscriber for a StrmQt at host:port (its pinned certificate and
     // this player's token): StrmQtClient::subscribeAudio on the subscribe
