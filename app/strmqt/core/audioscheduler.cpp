@@ -324,6 +324,7 @@ int AudioScheduler::pump()
         // Nothing is heard: the receiver is not told it settles, nor the host
         // a mode of a sound that is not playing.
         publishSettling(false);
+        m_Together->setModesApply(false);
         m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
         return 5;
     }
@@ -366,6 +367,9 @@ int AudioScheduler::pump()
     if (useHost != m_OnStrm.load()) {
         switchSource(useHost);
     }
+    // The host's switches are its own sound's: the picture follows them only
+    // while that is what is heard.
+    m_Together->setModesApply(m_OnStrm.load());
     if (m_Host) {
         m_Host->setReportWindowS(tunables.reportWindowS);
     }
@@ -1065,6 +1069,7 @@ void AudioScheduler::stop()
         m_Together->clearPlan(m_Plan);
     }
     m_Together->setSoundPassing(false);
+    m_Together->setModesApply(false);
     m_Together->setLipSyncNs(0);
     m_Together->setAudioAv(QString(), std::nan(""), std::nan(""), 0);
 }

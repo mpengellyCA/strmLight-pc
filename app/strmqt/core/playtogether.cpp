@@ -594,6 +594,11 @@ bool PlayTogether::setModeFromStream(const std::optional<ModeSwitch>& next, cons
     return takeModeLocked(next, before);
 }
 
+std::optional<ModeSwitch::Pair> PlayTogether::pictureModes() const
+{
+    return m_ModesApply.load() ? modes() : std::nullopt;
+}
+
 void PlayTogether::clearModes()
 {
     QMutexLocker lock(&m_Lock);

@@ -91,7 +91,7 @@ std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
     else {
         m_LastSteppedNs = captured;
         // The host's instant/synced switches, the pair read once (none: today's glide).
-        const std::optional<ModeSwitch::Pair> modes = m_Together->modes();
+        const std::optional<ModeSwitch::Pair> modes = m_Together->pictureModes();
         const PictureGlide::Step step = PictureGlide::step(modes, captured, m_ShownInstant);
         m_ShownInstant = PictureGlide::shownInstant(modes, step);
         if (step == PictureGlide::Step::Instant) {
@@ -122,7 +122,7 @@ std::optional<qint64> VideoHold::dueNs(qint64 rtpNs, qint64 nowNs)
 
 bool VideoHold::releaseQueued(qint64 headRtpNs, qint64 newestRtpNs, qint64 nowNs)
 {
-    const std::optional<ModeSwitch::Pair> modes = m_Together->modes();
+    const std::optional<ModeSwitch::Pair> modes = m_Together->pictureModes();
     const std::optional<qint64> base = modes ? m_Schedule.baseNs(nowNs) : std::nullopt;
     if (!base || !PictureGlide::releaseQueued(modes, *base + headRtpNs, *base + newestRtpNs)) {
         return false;

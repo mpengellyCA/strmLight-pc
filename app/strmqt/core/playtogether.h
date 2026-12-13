@@ -240,6 +240,11 @@ public:
     bool setModeFromStream(const std::optional<ModeSwitch>& next, const std::optional<ModeSwitch>& before);
     // The host sent a move without a mode: it runs no modes now.
     void clearModes();
+    // The host's modes for the picture: modes() while the audio writer plays
+    // the host's own sound (the switches are that sound's), none otherwise,
+    // so the picture keeps to the sound it is heard with. The writer sets it.
+    std::optional<ModeSwitch::Pair> pictureModes() const;
+    void setModesApply(bool apply) { m_ModesApply = apply; }
     // Whether this player's sound passes through on an output of its own, so
     // the PCM writer's plan is not what is heard (the picture does not jump
     // on it). The PC has no passthrough yet: its writer only clears it.
@@ -284,6 +289,7 @@ private:
     // m_Lock held.
     bool takeModeLocked(const std::optional<ModeSwitch>& next, const std::optional<ModeSwitch>& before);
     std::atomic<bool> m_SoundPassing{false};
+    std::atomic<bool> m_ModesApply{false};
     std::shared_ptr<const GlidePlan> m_Plan;
     SyncTunables m_Tunables;
     std::optional<Settings> m_Settings;

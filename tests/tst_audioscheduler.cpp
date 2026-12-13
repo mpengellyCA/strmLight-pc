@@ -412,8 +412,7 @@ class AudioSchedulerTest : public QObject
     // with `jump`, each switch told as the host does, before its frames; the dues of 900 frames.
     std::vector<std::pair<qint64, std::optional<qint64>>> pictureBackToSynced(bool jump)
     {
-        answer(answerFor(300, 300, 0));
-        runUntil(kEased + 8 * S);
+        hostSoundAtD();
         m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(300), false}, ModeSwitch{true, 0, false});
         VideoHold hold(m_Together.get(), fakeClock());
         auto dues = pictureFrames(hold, 450);
@@ -422,6 +421,16 @@ class AudioSchedulerTest : public QObject
         auto more = pictureFrames(hold, 900, 450);
         dues.insert(dues.end(), more.begin(), more.end());
         return dues;
+    }
+
+    void hostSoundAtD()
+    {
+        useHostSound();
+        answer(answerFor(300, 300, 0));
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Scheduler->onHostSound() && m_Scheduler->playingAtD());
     }
 
 private slots:
@@ -1182,10 +1191,10 @@ private slots:
 
     // --- The picture under the host's instant/synced switches (Android 0.9.5-rc6) ---
 
+    // At D on the host's own sound: the picture's modes are the sound's.
     void anInstantFrameIsShownAtOnce()
     {
-        answer(answerFor(300, 300, 0));
-        runUntil(kEased + 8 * S);
+        hostSoundAtD();
         QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(700), false}, ModeSwitch{true, 0, false}));
         VideoHold hold(m_Together.get(), fakeClock());
         auto dues = pictureFrames(hold, 900);
@@ -1232,8 +1241,7 @@ private slots:
 
     void aSwitchToInstantReleasesTheQueuedPicture()
     {
-        answer(answerFor(300, 300, 0));
-        runUntil(kEased + 8 * S);
+        hostSoundAtD();
         VideoHold hold(m_Together.get(), fakeClock());
         auto dues = pictureFrames(hold, 120);
         const qint64 now = kBaseHost - H;
@@ -1249,6 +1257,23 @@ private slots:
         QVERIFY(!hold.dueNs(rtp(100), now));
         QVERIFY(!hold.dueNs(rtp(105), now));
         QVERIFY(!hold.dueNs(rtp(119), now));
+    }
+
+    void onMoonlightsSoundThePictureKeepsToItsSound()
+    {
+        // The host's modes are its own sound's: with Moonlight's playing at D, the picture stays
+        // on D with it, not instant D ahead of it.
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        QVERIFY(!m_Scheduler->onHostSound() && m_Scheduler->playingAtD());
+        m_Together->setModeFromStream(ModeSwitch{false, 0, false}, std::nullopt);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 900);
+        for (int n = 600; n < 900; n++) {
+            QVERIFY2(dues[size_t(n)].second, qPrintable(QString::number(n)));
+            NEAR(*dues[size_t(n)].second, dues[size_t(n)].first + 3 * MS + 300 * MS - H, 1000);
+        }
+        QVERIFY(!hold.releaseQueued(MediaSchedule::videoNs(0), MediaSchedule::videoNs(899 * 1500), kBaseHost - H));
     }
 
     void aStoppedPictureSaysNothingOfItself()
