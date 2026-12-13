@@ -123,6 +123,43 @@ private slots:
         QCOMPARE(m_Sound->poll()->captureNs, 50 * kMs);
     }
 
+    void theCountsAreEachSessionsOwn()
+    {
+        auto sessions = std::make_shared<std::atomic<int>>(1);
+        m_Sound->setReceiver({[] { return true; }, [] { return false; }, [] { return QString("playing"); },
+                              [sessions] { return sessions->load(); }});
+        // The writer sees the session once: its own counts (past due, jumps) start again with it.
+        QVERIFY(m_Sound->takeNewSession());
+        QVERIFY(!m_Sound->takeNewSession());
+        m_Sound->lost(1, 480);
+        m_Sound->joinDiscarded(2, 480);
+        m_Sound->joinDiscarded(3, 480);
+        QCOMPARE(m_Sound->lostBlocks(), 1);
+        QCOMPARE(m_Sound->joinDiscards(), 2);
+        // A new session (a re-subscribe, a rejoin) counts from nothing, not on from the last.
+        *sessions = 2;
+        m_Sound->lost(4, 480);
+        QCOMPARE(m_Sound->lostBlocks(), 1);
+        QCOMPARE(m_Sound->joinDiscards(), 0);
+        QVERIFY(m_Sound->takeNewSession());
+        QVERIFY(!m_Sound->takeNewSession());
+    }
+
+    void itSaysTheWriterIsSettlingOnlyWhileItTakesBlocks()
+    {
+        QVERIFY(!m_Sound->settling());
+        m_Sound->setAccepting(true);
+        m_Sound->setSettling(true);
+        QVERIFY(m_Sound->settling());
+        m_Sound->setSettling(false);
+        QVERIFY(!m_Sound->settling());
+        m_Sound->setSettling(true);
+        m_Sound->setAccepting(false);
+        QVERIFY(!m_Sound->settling());
+        m_Sound->setAccepting(true);
+        QVERIFY(!m_Sound->settling());
+    }
+
     void withNoReceiverItIsMoonlightsSound()
     {
         QVERIFY(!m_Sound->playing());

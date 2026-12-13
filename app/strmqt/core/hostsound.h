@@ -45,6 +45,9 @@ public:
         std::function<bool()> playing;
         std::function<bool()> starting;
         std::function<QString()> status;
+        // How many sessions it has taken up (StrmQtAudio::sessions()): the
+        // counts here are each session's.
+        std::function<int()> sessions;
     };
 
     // localNs: this computer's monotonic clock, for the lateness window.
@@ -68,6 +71,10 @@ public:
     void block(qint64 captureHostNs, const int32_t* pcm, int frames, int rate, int channels, int bits,
                qint64 arrivalHostNs) override;
     void lost(qint64 captureHostNs, int frames) override;
+    // Concealed or only counted while the writer was settling: a join's,
+    // counted apart from what was lost.
+    void joinDiscarded(qint64 captureHostNs, int frames) override;
+    bool settling() override;
 
     // How far behind capture the writer plays (0: as soon as it can); any thread.
     qint64 delayNs() const { return m_DelayNs.load(); }
@@ -78,6 +85,16 @@ public:
     void clear();
     int size() const;
     int lostBlocks() const { return m_LostBlocks.load(); }
+    // Blocks of this session concealed or only counted while the writer was
+    // settling, not lost.
+    int joinDiscards() const { return m_JoinDiscards.load(); }
+    // The writer: whether the receiver has taken up a session since it last
+    // asked, so the counts it keeps of the host's sound (past due, jumps) are
+    // each session's, as lostBlocks() is.
+    bool takeNewSession();
+    // The writer: it is settling onto D (as soon as it can while it joins, or
+    // easing onto the line), or not.
+    void setSettling(bool on) { m_Settling = on; }
     void setReportWindowS(int windowS) { m_Lateness.setReportWindowS(windowS); }
     bool lateKnown() const { return m_Lateness.lateKnown(); }
     std::vector<qint64> latePercentilesNs(qint64 localNowNs, std::initializer_list<double> ps) const
@@ -106,6 +123,14 @@ private:
     std::atomic<qint64> m_DelayNs{0};
     std::atomic<qint64> m_NewestCaptureNs{CaptureSchedule::kNoCapture};
     std::atomic<int> m_LostBlocks{0};
+    std::atomic<int> m_JoinDiscards{0};
+    std::atomic<bool> m_Settling{false};
+    // The receiver thread's: the session lostBlocks and joinDiscards count.
+    int m_CountedSession = 0;
+    // The writer's: the session it last saw (takeNewSession).
+    int m_WriterSession = 0;
+    int sessions() const;
+    void countSession();
 
     // The writer's.
     qint64 m_PrevCaptureNs = CaptureSchedule::kNoCapture;
