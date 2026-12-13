@@ -71,6 +71,8 @@ qmake6 ../../tests/tests.pro && make -j$(nproc) && make check
 
 A release is a push to `main` that names a new version. `.github/workflows/release.yml` runs on every push. When `app/version.txt` names a version with no `v<version>` tag, it runs the tests, builds every package, and only then creates the tag and publishes the files, with the notes in `docs/releases/<version>.md`.
 
-## Licence
+## Licence and credits
 
-GPL-3.0, as Moonlight Qt. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+GPL-3.0, as Moonlight Qt is; see [LICENSE](LICENSE) and [NOTICE](NOTICE), which lists what StrmLight changed and the fonts and artwork it bundles.
+
+StrmLight for PC is built on Moonlight Qt by [Cameron Gutman](https://github.com/cgutman) and its contributors. If you want to stream games rather than StrmQt, use [Moonlight](https://moonlight-stream.org).
