@@ -404,6 +404,26 @@ class AudioSchedulerTest : public QObject
         QVERIFY(m_Scheduler->playingAtD());
     }
 
+    // The host capture time between frame n and n + 1 of pictureFrames (its frames are seen
+    // 3 ms after their capture there, so half a frame on is clear of both).
+    qint64 betweenFrames(int n) const { return kBaseHost - 2 * S + qint64(n) * 1500 * S / 90'000 + 8 * MS; }
+
+    // On D (gliding onto it from the first frame), instant from frame 300 to 600, then synced
+    // with `jump`, each switch told as the host does, before its frames; the dues of 900 frames.
+    std::vector<std::pair<qint64, std::optional<qint64>>> pictureBackToSynced(bool jump)
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(300), false}, ModeSwitch{true, 0, false});
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 450);
+        m_Together->setModeFromStream(ModeSwitch{true, betweenFrames(600), jump},
+                                      ModeSwitch{false, betweenFrames(300), false});
+        auto more = pictureFrames(hold, 900, 450);
+        dues.insert(dues.end(), more.begin(), more.end());
+        return dues;
+    }
+
 private slots:
     void initTestCase() { m_Identity = TestIdentity::make("StrmQt"); }
 
@@ -1048,12 +1068,12 @@ private slots:
     // 60 fps from a 90 kHz clock that began 2 s before the host's base, each
     // frame 3 ms on its way, every 7th 4 ms more: arrived, then each asked
     // for in turn, as the queue does. Returns {captured, due} per frame.
-    std::vector<std::pair<qint64, std::optional<qint64>>> pictureFrames(VideoHold& hold, int count)
+    std::vector<std::pair<qint64, std::optional<qint64>>> pictureFrames(VideoHold& hold, int count, int first = 0)
     {
         const qint64 videoBase = kBaseHost - 2 * S;
         qint64 now = 0;
         std::vector<std::pair<qint64, qint64>> frames; // rtpNs, captured on the host
-        for (int n = 0; n < count; n++) {
+        for (int n = first; n < count; n++) {
             uint32_t rtp = uint32_t(qint64(n) * 1500);
             qint64 captured = videoBase + qint64(n) * 1500 * S / 90'000;
             now = captured - H + 3 * MS + (n % 7 == 3 ? 4 * MS : 0);
@@ -1158,6 +1178,77 @@ private slots:
         const qint64 frameNs = 1500 * S / 90'000;
         QVERIFY2(std::abs(*next - *dues.back().second - frameNs) <= std::llround(frameNs * 0.045) + 10'000,
                  qPrintable(QString::number(*next - *dues.back().second - frameNs)));
+    }
+
+    // --- The picture under the host's instant/synced switches (Android 0.9.5-rc6) ---
+
+    void anInstantFrameIsShownAtOnce()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        QVERIFY(m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(700), false}, ModeSwitch{true, 0, false}));
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 900);
+        // Synced before the mark: on D as today.
+        for (int n = 600; n <= 700; n++) {
+            QVERIFY(dues[size_t(n)].second);
+            NEAR(*dues[size_t(n)].second, dues[size_t(n)].first + 3 * MS + 300 * MS - H, 1000);
+        }
+        // From it, at once: no glide down.
+        for (int n = 701; n < 900; n++) {
+            QVERIFY2(!dues[size_t(n)].second, qPrintable(QString::number(n)));
+        }
+    }
+
+    void aSwitchToSyncedThatSaysJumpPutsThePictureOnDAtOnce()
+    {
+        auto dues = pictureBackToSynced(true);
+        // Gliding onto D before the instant switch (some 200 ms on by frame 300), then at once.
+        QVERIFY(dues[300].second);
+        QVERIFY(*dues[300].second > dues[300].first + 3 * MS + 150 * MS - H);
+        QVERIFY(!dues[301].second);
+        QVERIFY(!dues[450].second);
+        for (int n = 601; n < 900; n++) {
+            QVERIFY2(dues[size_t(n)].second, qPrintable(QString::number(n)));
+            NEAR(*dues[size_t(n)].second, dues[size_t(n)].first + 3 * MS + 300 * MS - H, 1000);
+        }
+    }
+
+    void aSwitchToSyncedThatSaysEaseGlidesThePicture()
+    {
+        auto dues = pictureBackToSynced(false);
+        // Glided on from 0, where the instant frames left it, at 4.5 %: well under D.
+        QVERIFY(dues[620].second);
+        QVERIFY(*dues[620].second < dues[620].first + 3 * MS + 50 * MS - H);
+    }
+
+    void aPictureWhoseSoundPassesThroughDoesNotJump()
+    {
+        m_Together->setSoundPassing(true);
+        auto dues = pictureBackToSynced(true);
+        QVERIFY(dues[620].second);
+        QVERIFY(*dues[620].second < dues[620].first + 3 * MS + 50 * MS - H);
+    }
+
+    void aSwitchToInstantReleasesTheQueuedPicture()
+    {
+        answer(answerFor(300, 300, 0));
+        runUntil(kEased + 8 * S);
+        VideoHold hold(m_Together.get(), fakeClock());
+        auto dues = pictureFrames(hold, 120);
+        const qint64 now = kBaseHost - H;
+        const auto rtp = [](int n) { return MediaSchedule::videoNs(qint64(n) * 1500); };
+        QVERIFY(dues[100].second);
+        // No modes: nothing released.
+        QVERIFY(!hold.releaseQueued(rtp(100), rtp(119), now));
+        m_Together->setModeFromStream(ModeSwitch{false, betweenFrames(110), false}, ModeSwitch{true, 0, false});
+        // The head before the mark and the newest after it: the queue goes at once, and is not
+        // held again once decoded (the frames asked for again have no due).
+        QVERIFY(!hold.releaseQueued(rtp(100), rtp(110), now));
+        QVERIFY(hold.releaseQueued(rtp(100), rtp(119), now));
+        QVERIFY(!hold.dueNs(rtp(100), now));
+        QVERIFY(!hold.dueNs(rtp(105), now));
+        QVERIFY(!hold.dueNs(rtp(119), now));
     }
 
     void aStoppedPictureSaysNothingOfItself()

@@ -163,6 +163,10 @@ bool SyncVideoQueue::next(PDECODE_UNIT* du, bool block)
             const Held& front = *m_Queue.front();
             std::optional<qint64> due = m_Hold->dueNs(front.rtpNs, now);
             qint64 release = now;
+            if (due && m_Hold->releaseQueued(front.rtpNs, m_Queue.back()->rtpNs, now)) {
+                // A switch of the host's to instant: the queue goes at once.
+                due.reset();
+            }
             if (due) {
                 release = StrmQt::VideoHold::releaseAtNs(*due);
             }
