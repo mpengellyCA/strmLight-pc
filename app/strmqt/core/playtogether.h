@@ -85,6 +85,22 @@ public:
         static Settings fromJson(const QJsonObject& json);
     };
 
+    // What this player says about its own sound and picture (report v4
+    // `av`). A delay or ease that is not known is NaN; mode is one of asSoon,
+    // atD, easing, down.
+    struct Av
+    {
+        QString mode;
+        double soundMs = qQNaN();
+        double pictureMs = qQNaN();
+        double pictureTargetMs = qQNaN();
+        double easeMs = qQNaN();
+        int offsetMs = 0;
+    };
+    // How long a player that left D without coming down to its floor still
+    // reports its last mode at D (soundMode): two reports.
+    static constexpr qint64 kAvAsSoonAfterNs = 2'000'000'000LL;
+
     // The host's answer to a report.
     struct Answer
     {
@@ -98,6 +114,9 @@ public:
         SyncTunables tunables;
         // Unset when the answer carried none.
         std::optional<Settings> settings;
+        // Unset when the answer carried none (an older host, or a player that
+        // did not report v4).
+        std::optional<PictureTarget> target;
     };
 
     // `localOffsetMs` is the sound offset set on this device before the host
@@ -127,8 +146,40 @@ public:
     // reporter's thread (waiting for it).
     bool postNow(const QByteArray& json);
 
-    // The v2 report as JSON.
+    // The v4 report (v2 plus `av`) as JSON.
     QByteArray reportJson() const;
+    // The `av` object as report v4 writes it: one decimal in the C locale,
+    // keys not known left out, an ease that rounds to nothing left out (never
+    // -0.0).
+    static QByteArray avJson(const Av& av);
+    // Report v4's av mode for the sound. At D: "down" while it glides down to
+    // its floor, else "easing" while an ease takes it onto the line, else
+    // "atD". Off D: "asSoon"; but a player that left D without coming down to
+    // its floor (a clock estimate or the sink's time briefly lost) still says
+    // lastAtDMode (empty: none, it came down) until it has been off D for
+    // kAvAsSoonAfterNs (offDNs), so the host does not end its solo glide on a
+    // blip.
+    static QString soundMode(bool atD, bool down, bool easing, const QString& lastAtDMode, qint64 offDNs);
+    // The sound's side of `av`; an empty mode clears it (the stream stopped).
+    // From the audio writer, once a second.
+    void setAudioAv(const QString& mode, double soundMs, double easeMs, int offsetMs);
+    // The picture's side of `av`: NaN when not playing. From the picture
+    // hold, once a second.
+    void setPictureAv(double pictureMs, double pictureTargetMs);
+    // The target of the host's latest answer; unset when it had none, and
+    // once this is stopped.
+    std::optional<PictureTarget> target() const;
+    // What the picture waits behind capture so it is seen when its sound is
+    // heard, while the sound plays as soon as it can: the writer's own delay,
+    // only while the host says something plays (in its menus the picture
+    // shows at once); 0 then.
+    qint64 lipSyncNs() const;
+    // The writer's own measured delay, host capture to heard, whether or not
+    // the host says something plays (its target says when to use it); 0 for
+    // none.
+    qint64 ownSoundNs() const;
+    // The writer's own delay while it plays as soon as it can; 0 for none.
+    void setLipSyncNs(qint64 ns);
 
     // This player's own path, host to speaker, as the audio renderer measures it.
     void setLatencyMs(double latency);
@@ -222,6 +273,16 @@ private:
     bool m_Picture = false;
     bool m_MigrationSent = false;
     qint64 m_AnsweredAtNs = 0;
+    std::optional<PictureTarget> m_Target;
+    // What the sound and the picture say of themselves (report v4 av); the
+    // audio writer and the picture hold publish about once a second.
+    QString m_AvMode;
+    double m_AvSoundMs = qQNaN();
+    double m_AvEaseMs = qQNaN();
+    int m_AvOffsetMs = 0;
+    double m_AvPictureMs = qQNaN();
+    double m_AvPictureTargetMs = qQNaN();
+    std::atomic<qint64> m_LipSyncNs{0};
 };
 
 }

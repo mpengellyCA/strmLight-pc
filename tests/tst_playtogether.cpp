@@ -5,6 +5,8 @@
 #include "routeoffset.h"
 #include "testutil.h"
 
+#include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QTest>
 
@@ -32,6 +34,20 @@ QJsonObject object(const QByteArray& json)
     QJsonObject o;
     Json::parseObject(json, &o);
     return o;
+}
+
+double num(const QJsonValue& v)
+{
+    return v.isDouble() ? v.toDouble() : qQNaN();
+}
+
+QJsonObject avVectors()
+{
+    QFile f(":/vectors/sync/av-sync.json");
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    return QJsonDocument::fromJson(f.readAll()).object();
 }
 
 }
@@ -96,13 +112,13 @@ private slots:
         QVERIFY(PlayTogether::Settings::fromJson(object("{\"calibrated\":null}")).calibratedAt.isEmpty());
     }
 
-    void reportCarriesVersion2Fields()
+    void reportCarriesVersion4Fields()
     {
         m_Server->setSyncAnswer("{\"delayMs\":0}");
         m_Together->setReport(report());
         QVERIFY(m_Together->tick());
         QString body = m_Server->syncBodies().value(0);
-        QVERIFY2(body.contains("\"v\":2"), qPrintable(body));
+        QVERIFY2(body.contains("\"v\":4"), qPrintable(body));
         QVERIFY2(body.contains("\"p95Ms\":180.2"), qPrintable(body));
         QVERIFY2(body.contains("\"p50Ms\":120.5"), qPrintable(body));
         QVERIFY2(body.contains("\"route\":\"bt\""), qPrintable(body));
@@ -429,6 +445,140 @@ private slots:
         QVERIFY(m_Together->setMoveFromStream(next, m_Together->move()));
         QCOMPARE(m_Together->move().toMs(), 400);
         QCOMPARE(m_Together->prevMove()->toMs(), 250);
+    }
+
+    // --- Report v4 (av) and the answer's target (Android 0.9.5-rc2..rc4) ---
+
+    void thePictureWaitsForItsSoundOnlyWhileSomethingPlays()
+    {
+        m_Together->setLipSyncNs(480'000'000LL);
+        QCOMPARE(m_Together->lipSyncNs(), 0LL);
+        m_Server->setSyncAnswer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        QVERIFY(m_Together->tick());
+        QCOMPARE(m_Together->lipSyncNs(), 480'000'000LL);
+        m_Server->setSyncAnswer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":false}");
+        QVERIFY(m_Together->tick());
+        QCOMPARE(m_Together->lipSyncNs(), 0LL);
+        m_Server->setSyncAnswer("{\"delayMs\":0,\"tvs\":1,\"synced\":true,\"playing\":true}");
+        QVERIFY(m_Together->tick());
+        m_Together->setLipSyncNs(-3);
+        QCOMPARE(m_Together->lipSyncNs(), 0LL);
+    }
+
+    void aTargetDoesNotOutliveItsAnswerOrSession()
+    {
+        m_Server->setSyncAnswer(answerWith(",\"target\":{\"pictureMs\":483,\"lipSync\":false}"));
+        QVERIFY(m_Together->tick());
+        QVERIFY(m_Together->target());
+        QCOMPARE(m_Together->target()->pictureMs, std::optional<int>(483));
+        QCOMPARE(m_Together->target()->lipSync, std::optional<bool>(false));
+        m_Server->setSyncAnswer(answerWith(""));
+        QVERIFY(m_Together->tick());
+        QVERIFY(!m_Together->target());
+        m_Server->setSyncAnswer(answerWith(",\"target\":{\"pictureMs\":200,\"lipSync\":true}"));
+        QVERIFY(m_Together->tick());
+        QCOMPARE(m_Together->target()->lipSync, std::optional<bool>(true));
+        m_Server->setSyncAnswer(answerWith(",\"target\":7"));
+        QVERIFY(m_Together->tick());
+        QVERIFY(!m_Together->target());
+        m_Server->setSyncAnswer(answerWith(",\"target\":{\"pictureMs\":200,\"lipSync\":true}"));
+        QVERIFY(m_Together->tick());
+        QVERIFY(m_Together->target());
+        m_Together->stop();
+        QVERIFY(!m_Together->target());
+    }
+
+    void ownSoundIsTheWritersFigureUngated()
+    {
+        m_Together->setLipSyncNs(480'000'000LL);
+        QCOMPARE(m_Together->lipSyncNs(), 0LL);
+        QCOMPARE(m_Together->ownSoundNs(), 480'000'000LL);
+        m_Together->setLipSyncNs(-3);
+        QCOMPARE(m_Together->ownSoundNs(), 0LL);
+    }
+
+    void soundModeSaysDownEasingOrAtD()
+    {
+        QCOMPARE(PlayTogether::soundMode(true, true, true, QString(), 0), QString("down"));
+        QCOMPARE(PlayTogether::soundMode(true, false, true, QString(), 0), QString("easing"));
+        QCOMPARE(PlayTogether::soundMode(true, false, false, "down", 0), QString("atD"));
+    }
+
+    void aBlipOffDIsNotReportedAsSoonAtOnce()
+    {
+        const qint64 s = 1'000'000'000LL;
+        QCOMPARE(PlayTogether::soundMode(false, false, false, "down", s), QString("down"));
+        QCOMPARE(PlayTogether::soundMode(false, false, false, "down", PlayTogether::kAvAsSoonAfterNs), QString("asSoon"));
+        QCOMPARE(PlayTogether::soundMode(false, true, true, QString(), 0), QString("asSoon"));
+    }
+
+    void avEncodeMatchesTheVectors()
+    {
+        QJsonArray list = avVectors().value("encode").toArray();
+        QCOMPARE(list.size(), 9);
+        for (const QJsonValue& v : list) {
+            QJsonObject c = v.toObject();
+            QJsonObject s = c.value("snapshot").toObject();
+            PlayTogether::Av av;
+            av.mode = s.value("mode").toString();
+            av.soundMs = num(s.value("soundMs"));
+            av.pictureMs = num(s.value("pictureMs"));
+            av.pictureTargetMs = num(s.value("pictureTargetMs"));
+            av.easeMs = num(s.value("easeMs"));
+            av.offsetMs = int(num(s.value("offsetMs")));
+            QCOMPARE(QString(PlayTogether::avJson(av)), c.value("json").toString());
+        }
+    }
+
+    void targetMatchesTheVectors()
+    {
+        QJsonArray list = avVectors().value("target").toArray();
+        QCOMPARE(list.size(), 13);
+        for (const QJsonValue& v : list) {
+            QJsonObject c = v.toObject();
+            QString about = c.value("about").toString();
+            QByteArray text = c.value("json").toString().toUtf8();
+            std::optional<PlayTogether::Answer> a = PlayTogether::answer("{\"delayMs\":0,\"target\":" + text + "}");
+            QVERIFY2(a, qPrintable(about));
+            QJsonObject kept = c.value("kept").toObject();
+            QJsonValue ms = kept.value("pictureMs");
+            QJsonValue lip = kept.value("lipSync");
+            if (!a->target) {
+                QVERIFY2(ms.isNull() && lip.isNull(), qPrintable(about));
+                continue;
+            }
+            if (ms.isNull()) {
+                QVERIFY2(!a->target->pictureMs, qPrintable(about));
+            } else {
+                QCOMPARE(a->target->pictureMs, std::optional<int>(int(ms.toDouble())));
+            }
+            if (lip.isNull()) {
+                QVERIFY2(!a->target->lipSync, qPrintable(about));
+            } else {
+                QCOMPARE(a->target->lipSync, std::optional<bool>(lip.toBool()));
+            }
+        }
+    }
+
+    void anAnswerWithoutATargetHasNone()
+    {
+        std::optional<PlayTogether::Answer> a = PlayTogether::answer("{\"delayMs\":120}");
+        QVERIFY(a);
+        QVERIFY(!a->target);
+    }
+
+    void theReportIsV4AndCarriesAvOnceThereIsAMode()
+    {
+        QVERIFY(m_Together->reportJson().startsWith("{\"v\":4,"));
+        QVERIFY(!m_Together->reportJson().contains("\"av\""));
+        m_Together->setAudioAv("atD", 482.0, -12.0, 150);
+        m_Together->setPictureAv(480.5, 483.0);
+        QVERIFY2(m_Together->reportJson().contains(
+                         ",\"av\":{\"mode\":\"atD\",\"soundMs\":482.0,\"pictureMs\":480.5,\"pictureTargetMs\":483.0,"
+                         "\"easeMs\":-12.0,\"offsetMs\":150}"),
+                 m_Together->reportJson().constData());
+        m_Together->setAudioAv(QString(), qQNaN(), qQNaN(), 0);
+        QVERIFY(!m_Together->reportJson().contains("\"av\""));
     }
 
     void aStoppedWriterClearsOnlyItsOwnPlan()
