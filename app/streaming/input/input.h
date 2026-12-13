@@ -140,6 +140,12 @@ public:
 
     void notifyFocusGained();
 
+    // StrmQt fork: the keyboard and mouse as StrmQt's remote (remotenav.h).
+    // Sends the held key's repeats that are due, and says how long the event
+    // loop may sleep before the next (at most `maxMs`).
+    void tickRemoteNav();
+    int remoteNavWaitMs(int maxMs);
+
     bool isCaptureActive();
 
     bool isSystemKeyCaptureActive();

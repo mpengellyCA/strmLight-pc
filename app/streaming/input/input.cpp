@@ -4,6 +4,7 @@
 #include "settings/mappingmanager.h"
 #include "path.h"
 #include "utils.h"
+#include "remotenav.h" // StrmQt fork
 
 #include <QtGlobal>
 #include <QDir>
@@ -283,6 +284,11 @@ void SdlInputHandler::notifyFocusLost()
     // Raise all keys that are currently pressed. If we don't do this, certain keys
     // used in shortcuts that cause focus loss (such as Alt+Tab) may get stuck down.
     raiseAllKeys();
+
+    // StrmQt fork: nor may a held direction go on repeating.
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        nav->releaseAll();
+    }
 }
 
 void SdlInputHandler::notifyFocusGained()
@@ -427,4 +433,18 @@ void SdlInputHandler::handleTouchFingerEvent(SDL_TouchFingerEvent* event)
     else {
         handleRelativeFingerEvent(event);
     }
+}
+
+void SdlInputHandler::tickRemoteNav()
+{
+    if (auto nav = StrmQt::RemoteNav::active()) {
+        nav->tick(SDL_GetTicks());
+    }
+}
+
+int SdlInputHandler::remoteNavWaitMs(int maxMs)
+{
+    auto nav = StrmQt::RemoteNav::active();
+    const int due = nav ? nav->msUntilDue(SDL_GetTicks()) : -1;
+    return due < 0 ? maxMs : std::min(due, maxMs);
 }
