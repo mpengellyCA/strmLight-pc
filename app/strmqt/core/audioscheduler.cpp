@@ -479,24 +479,20 @@ int AudioScheduler::pump()
         // glide rate: its smoothed as-soon delay, else where this packet would
         // be heard written now, as soon as it can.
         m_EnteringD = false;
-        // (After what the stretch holds, heard before this packet: the ease
-        // stretches, so a stretch not yet started will hold half a frame.)
-        const int held = m_Stretching ? m_Stretch.heldFrames() : m_Stretch.startHoldFrames();
-        const qint64 heldNow = qint64(held) * 1'000'000'000LL / m_Rate;
-        const qint64 writtenNow = clock->at(*playAt + heldNow) + m_OffsetNs - hostNs;
-        qint64 heard = m_AsSoonSamples >= kAsSoonSamples ? jround(m_AsSoonMeasuredNs) : writtenNow;
-        // StrmLight-PC, two floors under Android's figure:
-        // - Never sooner than this packet would be heard written now: the
-        //   smoothed figure can be a block behind it, and an ease from there
-        //   has this packet past due, dropped (a 10 ms hole at the start).
-        // - Never below what playing at D needs (how late the sound comes,
-        //   the writer's lead of aheadMs, the route): on a short output
-        //   buffer as soon as it can is heard sooner than that, and an ease
-        //   from there starves the writer, a jump each packet for the whole
-        //   ease. The step up to it is taken once, here.
-        heard = std::max({heard, writtenNow, scheduledAsSoonNs(now)});
+        // Never from under its floor at D, and with what the stretch holds
+        // once it starts: an ease from under it drops blocks past due
+        // (GlidePlan::easeStartNs, Android 0.9.5-rc5). Its floor at D for the
+        // line too: m_Plan->asSoonNs is still the as-soon one on this packet,
+        // and heard under that floor is then simply on the line.
+        const qint64 floorAtD = std::max(m_Plan->asSoonNs, scheduledAsSoonNs(now));
+        const qint64 heldNow = m_Stretching ? qint64(m_Stretch.heldFrames()) * 1'000'000'000LL / m_Rate
+                                            : qint64(m_Stretch.startHoldFrames()) * 1'000'000'000LL / m_Rate;
+        const qint64 heard = GlidePlan::easeStartNs(m_AsSoonSamples >= kAsSoonSamples
+                                                            ? jround(m_AsSoonMeasuredNs)
+                                                            : clock->at(*playAt) + m_OffsetNs - hostNs,
+                                                    heldNow, floorAtD);
         m_Ease = heard < 0 ? std::nullopt
-                           : GlidePlan::easeOnto(heard, GlidePlan::delayNsFor(prev, move, hostNs, m_Plan->asSoonNs),
+                           : GlidePlan::easeOnto(heard, GlidePlan::delayNsFor(prev, move, hostNs, floorAtD),
                                                  hostNs, jumpNs, tunables.glideRatePct);
         if (m_Ease) {
             qInfo() << "StrmQt audio: easing onto D from" << heard / 1'000'000 << "ms (" << m_Ease->fromMs()
@@ -542,8 +538,9 @@ int AudioScheduler::pump()
     m_LastHostNs = hostNs;
     m_PlayedAtD = true;
     publishDelay(delayNs);
-    // Easing onto the line, the delay given is about the sound's own arrival still.
-    publishSettling(m_Ease.has_value());
+    // Easing onto the line, or at its floor under it (or just over it), the
+    // delay given is about the sound's own arrival still (GlidePlan::settling).
+    publishSettling(m_Plan->settling(hostNs));
     double speed = m_Plan->speed(hostNs);
     qint64 due = clock->localAt(hostNs + delayNs) - m_OffsetNs;
     // What the stretch holds is heard before this packet.

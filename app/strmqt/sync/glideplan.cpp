@@ -74,6 +74,19 @@ double GlidePlan::speed(qint64 packetHostNs) const
     return 1.0 / (1.0 + kLine + kEase);
 }
 
+bool GlidePlan::settling(qint64 packetHostNs) const
+{
+    return ease.has_value() || (asSoonNs >= 0 && lineNs(prev, move, packetHostNs) <= asSoonNs + kSettleAboveFloorNs);
+}
+
+qint64 GlidePlan::easeStartNs(qint64 heardNs, qint64 holdNs, qint64 floorNs)
+{
+    if (heardNs < 0) {
+        return -1;
+    }
+    return std::max(heardNs + holdNs, floorNs);
+}
+
 qint64 GlidePlan::easeNs(qint64 packetHostNs) const
 {
     return ease ? roundHalfUp(ease->delayAtMs(easeClockNs(packetHostNs)) * 1'000'000.0) : 0;

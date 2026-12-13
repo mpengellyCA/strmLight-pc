@@ -916,6 +916,27 @@ private slots:
         QVERIFY(!m_Host->settling());
     }
 
+    void atItsFloorUnderARisingLineTheHostsSoundIsSettling()
+    {
+        // A start (Android 0.9.5-rc5): the line rises from 0 at 3 % while it is
+        // under this player's floor, which plays at its floor, the delay it
+        // gives the receiver about the blocks' own arrival: settling, so a
+        // block is concealed only once it could have come.
+        useHostSound();
+        *m_HostPlaying = true;
+        m_HostFrom = 0;
+        answer(answerFor(0, 300, H + 2 * S));
+        runUntil(4 * S);
+        QVERIFY(m_Scheduler->onHostSound());
+        QVERIFY(m_Scheduler->playingAtD());
+        QVERIFY(m_Host->settling());
+        // The line well over its floor (300 ms some 10 s on), no ease: not settling.
+        runUntil(14 * S);
+        QVERIFY(!m_Together->plan()->ease);
+        QVERIFY(!m_Host->settling());
+        QCOMPARE(m_Scheduler->pastDue(), 0);
+    }
+
     void aSyncSessionSubscribesToTheHostsSound()
     {
         FakeAudioHost host;

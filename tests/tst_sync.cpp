@@ -615,6 +615,55 @@ private slots:
         QCOMPARE(noEase.easeNs(T), 0LL);
     }
 
+    // --- Android 0.9.5-rc5: the start noise ---
+
+    void anEaseOntoDNeverStartsUnderWhatTheWriterCanPlay()
+    {
+        const qint64 ms = 1'000'000LL;
+        // The 11:25 rejoin on .105: heard 255 ms as soon as it can, its floor at D about 290 ms.
+        QCOMPARE(GlidePlan::easeStartNs(255 * ms, 10 * ms, 290 * ms), 290 * ms);
+        // Above the floor: where it is heard, plus what the stretch holds once it starts.
+        QCOMPARE(GlidePlan::easeStartNs(400 * ms, 10 * ms, 290 * ms), 410 * ms);
+        // No floor known: heard plus the hold; nothing heard: none.
+        QCOMPARE(GlidePlan::easeStartNs(255 * ms, 10 * ms, -1), 265 * ms);
+        QCOMPARE(GlidePlan::easeStartNs(-1, 10 * ms, 290 * ms), qint64(-1));
+        // A start (heard at its floor): within jumpNs, so still no ease.
+        QVERIFY(!GlidePlan::easeOnto(GlidePlan::easeStartNs(290 * ms, 10 * ms, 290 * ms), 290 * ms, T, 20 * ms, 3.0));
+    }
+
+    static qint64 whenLineAt(const DelayMove& move, qint64 ns)
+    {
+        qint64 t = T;
+        while (GlidePlan::lineNs(std::nullopt, move, t) < ns) {
+            t += 1'000'000LL;
+        }
+        return t;
+    }
+
+    void settlesWhileItSitsAtItsFloorUnderTheLine()
+    {
+        const qint64 ms = 1'000'000LL;
+        // A start: the line rises 0 -> 429 ms from T while this player's floor is 250 ms.
+        DelayMove start(0, 429, T, 3.0);
+        const qint64 floor = 250 * ms;
+        GlidePlan plan(std::nullopt, start, floor, true);
+        QVERIFY(plan.settling(T));
+        QVERIFY(plan.settling(T + 5'000 * ms)); // the line at about 150 ms, still under 250
+        QVERIFY(!plan.settling(start.endHostNs() + 1)); // on the line at 429 ms, well above its floor
+        // Just past its floor: settling until the line is kSettleAboveFloorNs over it.
+        QVERIFY(plan.settling(whenLineAt(start, 300 * ms)));
+        QVERIFY(!plan.settling(whenLineAt(start, 400 * ms)));
+        // A D that never gets that far over its floor keeps settling at D.
+        DelayMove high(0, 535, T, 3.0);
+        GlidePlan close(std::nullopt, high, 508 * ms, true);
+        QVERIFY(close.settling(high.endHostNs() + 1));
+        // Easing onto the line, above its floor: settling too (rc4).
+        GlidePlan easing(std::nullopt, start, floor, true, DelayMove(-40, 0, start.endHostNs(), 3.0));
+        QVERIFY(easing.settling(start.endHostNs() + 1));
+        // No floor known: never at it.
+        QVERIFY(!GlidePlan(std::nullopt, start, -1, true).settling(start.endHostNs() + 1));
+    }
+
     void anEaseAndAGlideAddTheirSlopesWithinTheStretchsThreePercent()
     {
         DelayMove rise(150, 320, T, 3.0);

@@ -83,6 +83,15 @@ public:
     // s = 1 / (1 + k_line + k_ease), within 0.97..1.03.
     double speed(qint64 packetHostNs) const;
     bool atFloor(qint64 packetHostNs) const;
+    // Whether the delay the writer takes blocks at is still about this
+    // player's own sound's arrival: easing onto the line, or with the line at
+    // its floor, under it or less than kSettleAboveFloorNs over it (a start's
+    // rising line, a fall to it, a D close to it). StrmQtAudio then conceals a
+    // block only once it could have come (Android 0.9.5-rc5).
+    bool settling(qint64 packetHostNs) const;
+    // How far over its floor the line must be before the delay published
+    // leaves StrmQtAudio room to conceal by due alone.
+    static constexpr qint64 kSettleAboveFloorNs = 100'000'000LL;
     // What the ease still keeps the player off the line (ns, either side) at
     // packetHostNs; 0 with none.
     qint64 easeNs(qint64 packetHostNs) const;
@@ -103,6 +112,11 @@ public:
     // The ease that starts a player heard fromNs behind capture on a line
     // (floored) at lineNs, at packetHostNs: none within jumpNs (the nudges
     // close it), nor from further off than kMaxEaseNs.
+    // Where an ease onto D starts for a player heard heardNs behind capture as
+    // soon as it can: there plus holdNs (what the stretch holds once it
+    // starts), never under floorNs, the least delay the writer can play at D
+    // (-1: none known); -1 when nothing is heard.
+    static qint64 easeStartNs(qint64 heardNs, qint64 holdNs, qint64 floorNs);
     static std::optional<DelayMove> easeOnto(qint64 fromNs, qint64 lineNs, qint64 packetHostNs, qint64 jumpNs,
                                              double ratePct);
     // The ease a player at D follows at packetHostNs when the line under it
