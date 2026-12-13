@@ -8,7 +8,7 @@ StrmLight for PC is a fork of [Moonlight Qt](https://github.com/moonlight-stream
 
 ## Status
 
-A pre-1.0 release candidate (0.9.4), built in lock step with StrmLight for Android: a change to how the screens play together lands in both, and the two are tested against the same StrmQt host and the same protocol test data. Version 1.0 comes for both once synchronized sound is right everywhere.
+A pre-1.0 release candidate (0.9.4), built in lock step with StrmLight for Android: a change to how the screens play together lands in both, and the two are tested against the same StrmQt host and the same [protocol test data](https://github.com/mpengellyCA/strmqt-protocol). Version 1.0 comes for both once synchronized sound is right everywhere.
 
 There are no packages yet: build it from source (below). It runs on Linux; the synchronized sound needs PipeWire.
 
